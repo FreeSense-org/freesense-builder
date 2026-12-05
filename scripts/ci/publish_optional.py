@@ -23,6 +23,9 @@ import publish
 LINE = publish.LINE
 PUBLIC_KEY = LINE.path("pub_key_path")
 TEST_KEY_SHA256 = "dc60fc4b846d2b20ec13e1ca7af065c3714f5bf39e781fecdd5ee1fa8c8d284f"
+# The 2026-12-03 key (id faeaec3aacecae05) is revoked in trust/root.json version 2; its public file hash.
+REVOKED_KEY_SHA256 = "209a280ad09a38592215984239245be92cafd538496b7830c24209b31b6ad16f"
+RETIRED_KEYS = frozenset({TEST_KEY_SHA256, REVOKED_KEY_SHA256})
 PUBLIC = LINE.data["r2"]["host_pkg"]
 ROOT = LINE.optional_root
 CATALOGUES = {f"{name}.{ext}" for name in ("data", "packagesite", "filesite", "meta")
@@ -36,7 +39,7 @@ class OptionalSession(publish.Session):
 
 
 def require_release_key(pin: str, public_key: Path) -> None:
-    publish.require(publish.HEX.fullmatch(pin) and pin != TEST_KEY_SHA256 and publish.sha256(public_key) == pin,
+    publish.require(publish.HEX.fullmatch(pin) and pin not in RETIRED_KEYS and publish.sha256(public_key) == pin,
                     "the package repositories need their approved production signing key")
 
 

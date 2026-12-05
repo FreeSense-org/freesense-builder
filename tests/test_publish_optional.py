@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
@@ -122,6 +123,13 @@ class OptionalTests(unittest.TestCase):
         for pin in ("", "f" * 64, optional.TEST_KEY_SHA256):
             with self.subTest(pin), self.assertRaises(ValueError):
                 optional.require_release_key(pin, key)
+
+    def test_the_revoked_2026_12_03_key_is_rejected_even_when_the_pin_matches_it(self):
+        key = self.root / "synthetic-pub"
+        key.write_bytes(b"synthetic production public key")
+        self.assertEqual(64, len(optional.REVOKED_KEY_SHA256))
+        with unittest.mock.patch.object(publish, "sha256", return_value=optional.REVOKED_KEY_SHA256),                 self.assertRaises(ValueError):
+            optional.require_release_key(optional.REVOKED_KEY_SHA256, key)
 
     def test_dedicated_broker_response_and_target(self):
         from test_publish import Broker
