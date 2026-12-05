@@ -4,9 +4,18 @@ name: "2.0 checks (shared)"
 # it checks out every repository, lays them out as one workspace and runs tools/check.py. Nothing is published.
 on:
   workflow_call:
+    inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        required: false
+        type: string
+        default: '2.0'
 
 permissions:
   contents: read
+
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
 
 jobs:
   check:
@@ -16,16 +25,19 @@ jobs:
       - name: Choose the commit of every repository
         id: refs
         env:
-          # A branch of the same name as the pull request's branch, else 2.0.
+          # A branch of the same name as the pull request's branch, else the line's branch of that repository: main for this
+          # repository (the builder), 2.0 (line.json source_branch) for the product repositories.
           HEAD_BRANCH: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-          for repository in freesense freesense-os-base freesense-system-ports freesense-packages freesense.org; do
+          for repository in freesense freesense-builder freesense-system-ports freesense-packages freesense.org; do
             ref=""
+            default=2.0
+            [ "${repository}" != freesense-builder ] || default=main
             if [ "${GITHUB_REPOSITORY}" = "FreeSense-org/${repository}" ]; then
               ref=${GITHUB_SHA}
             else
-              for candidate in "${HEAD_BRANCH}" 2.0; do
+              for candidate in "${HEAD_BRANCH}" "${default}"; do
                 [ -n "${candidate}" ] || continue
                 if git ls-remote --exit-code "https://github.com/FreeSense-org/${repository}.git" "refs/heads/${candidate}" >/dev/null; then
                   ref=${candidate}
@@ -34,7 +46,7 @@ jobs:
               done
             fi
             if [ -z "${ref}" ]; then
-              echo "::error::${repository} has no 2.0 branch"
+              echo "::error::${repository} has no ${default} branch"
               exit 1
             fi
             key=${repository//[.-]/_}
@@ -48,8 +60,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: FreeSense-org/freesense-os-base
-          ref: ${{ steps.refs.outputs.freesense_os_base }}
+          repository: FreeSense-org/freesense-builder
+          ref: ${{ steps.refs.outputs.freesense_builder }}
           path: repos/freesense-os-base
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -7,7 +7,7 @@ name: "2.0 weekly dependency and security release"
 # Nothing is published here and no secret or environment is used; the GITHUB_TOKEN only reads, starts v2-build.yml and
 # opens the issue.
 #
-# This workflow is started by hand (gh workflow run v2-weekly.yml --ref 2.0). GitHub runs a `schedule` only from the default
+# This workflow is started by hand (gh workflow run v2-weekly.yml --ref main). GitHub runs a `schedule` only from the default
 # branch, so the weekly start (Sunday 22:00 UTC, inside the 20:00-02:00 window) is the stub scripts/ci/stubs/v2-weekly-main.yml
 # that is copied to main as .github/workflows/v2-weekly.yml; its job runs only when the repository variable
 # V2_WEEKLY_ENABLED is 'true'. Until the owner sets it and copies the stub, nothing runs by itself.
@@ -15,6 +15,11 @@ name: "2.0 weekly dependency and security release"
 on:
   workflow_dispatch:
     inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        type: choice
+        options: ['2.0']
+        default: '2.0'
       force:
         description: Release even when the upstream package set is unchanged
         type: boolean
@@ -29,13 +34,16 @@ permissions:
   actions: write
   issues: write
 
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
+
 concurrency:
-  group: freesense-2-weekly
+  group: freesense-weekly-${{ inputs.line }}
   cancel-in-progress: false
 
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -82,7 +90,7 @@ jobs:
 
   release:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.changed == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.check.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 480
     steps:
@@ -96,11 +104,11 @@ jobs:
         run: |
           set -euo pipefail
           started=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run v2-build.yml --repo "${GITHUB_REPOSITORY}" --ref 2.0 -f security=true -f ignore_window="${IGNORE_WINDOW}"
+          gh workflow run v2-build.yml --repo "${GITHUB_REPOSITORY}" --ref main -f security=true -f line="${FREESENSE_LINE}" -f ignore_window="${IGNORE_WINDOW}"
           run=''
           for _ in $(seq 1 30); do
             sleep 10
-            run=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch 2.0 --event workflow_dispatch --limit 20 \
+            run=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch main --event workflow_dispatch --limit 20 \
               --json databaseId,createdAt,event,headBranch | python3 -B scripts/ci/weekly.py find-run "${started}") && break
             run=''
           done
@@ -110,7 +118,7 @@ jobs:
 
   notify:
     needs: [check, release]
-    if: always() && github.ref == 'refs/heads/2.0' && (needs.check.result == 'failure' || needs.release.result == 'failure')
+    if: always() && github.ref == 'refs/heads/main' && (needs.check.result == 'failure' || needs.release.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

@@ -2,9 +2,18 @@ name: "2.0 commit messages (shared)"
 
 on:
   workflow_call:
+    inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        required: false
+        type: string
+        default: '2.0'
 
 permissions:
   contents: read
+
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
 
 jobs:
   commit-messages:
@@ -17,8 +26,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: FreeSense-org/freesense-os-base
-          ref: '2.0'
+          repository: FreeSense-org/freesense-builder
+          ref: main
           path: .rules
           persist-credentials: false
       - name: Check the commit subjects

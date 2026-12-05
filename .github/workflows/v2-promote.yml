@@ -6,7 +6,7 @@ name: "2.0 promote to devel"
 # detached Ed25519 signature) into this dispatch. The job verifies the signature against the trust root (role promote for
 # devel), that the sequence is the stored one + 1, that the release is the one the test channel names now (or, with
 # rollback=true, another release), and that the signed manifest and each layer's complete.json are live. Nothing is built or
-# uploaded: the immutable digest repositories already exist. Started by hand only (gh workflow run v2-promote.yml --ref 2.0),
+# uploaded: the immutable digest repositories already exist. Started by hand only (gh workflow run v2-promote.yml --ref main),
 # approved in the publish-2.0 environment. The job's OIDC identity gets a 30-minute credential from the broker (role
 # v2-promote-writer: v2/channels/devel.json and its .sig only). v2-build.yml never names devel.
 # scripts/ci/workflow_lint.py holds this file to exactly this shape.
@@ -17,6 +17,11 @@ name: "2.0 promote to devel"
 on:
   workflow_dispatch:
     inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        type: choice
+        options: ['2.0']
+        default: '2.0'
       promote_document:
         description: Base64 of the proposed devel.json that scripts/promote_sign.py wrote
         required: true
@@ -42,16 +47,19 @@ on:
 permissions:
   contents: read
 
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
+
 concurrency:
-  group: freesense-2-promote
+  group: freesense-promote-${{ inputs.line }}
   cancel-in-progress: false
 
 jobs:
   promote:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: publish-2.0
+    environment: publish-${{ inputs.line }}
     permissions:
       contents: read
       id-token: write

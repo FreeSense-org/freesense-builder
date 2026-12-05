@@ -9,6 +9,11 @@ name: "2.0 publish"
 on:
   workflow_call:
     inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        required: false
+        type: string
+        default: '2.0'
       build_id:
         required: true
         type: string
@@ -24,12 +29,15 @@ on:
 permissions:
   contents: read
 
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
+
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    environment: publish-2.0
+    environment: publish-${{ inputs.line }}
     permissions:
       contents: read
       id-token: write

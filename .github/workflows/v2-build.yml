@@ -10,7 +10,7 @@ name: "2.0 build"
 # only on request (publish=true, v2-publish.yml), never by a nightly run. The one stored credential is the signing key of the 2.0
 # package repository, in the `sign` job alone, on a GitHub-hosted runner; publication uses the job's OIDC identity.
 #
-# Started by hand (gh workflow run v2-build.yml --ref 2.0) or by the nightly stub of this file on main; never by a push
+# Started by hand (gh workflow run v2-build.yml --ref main) or by the nightly stub of this file on main; never by a push
 # or a pull request. The heavy jobs run on the self-hosted runner that also builds 1.x. 1.x always wins: a hosted gate
 # job fails, without waiting, when 1.x work needs that runner, and a running build is stopped when a 1.x job asks for it.
 # Hosted 1.x workflows do not count.
@@ -22,6 +22,11 @@ name: "2.0 build"
 on:
   workflow_dispatch:
     inputs:
+      line:
+        description: Release line (lines/<line>/line.json)
+        type: choice
+        options: ['2.0']
+        default: '2.0'
       freesense_ref:
         description: freesense branch or commit
         default: '2.0'
@@ -80,13 +85,16 @@ permissions:
   actions: read
 
 # Its own group, not a 1.x one: one 2.0 build at a time.
+env:
+  FREESENSE_LINE: ${{ inputs.line }}
+
 concurrency:
-  group: freesense-2-build
+  group: freesense-build
   cancel-in-progress: false
 
 jobs:
   check:
-    if: github.ref == 'refs/heads/2.0'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -152,7 +160,7 @@ jobs:
             echo "freesense=$(git -C repos/freesense rev-parse HEAD)"
             echo "ports=$(git -C repos/freesense-system-ports rev-parse HEAD)"
             echo "packages=$(git -C repos/freesense-packages rev-parse HEAD)"
-            echo "build_id=2.0.0-dev.$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
+            echo "build_id=$(python3 -B repos/freesense-os-base/build/line.py get build_id.prefix).$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
           } >> "${GITHUB_OUTPUT}"
       - name: Assemble the workspace
         run: |
@@ -166,7 +174,7 @@ jobs:
           COMPLETE: ${{ steps.driver.outputs.complete }}
         run: test "${COMPLETE}" = true || { echo '::error::build/build has no repo and iso stages'; exit 1; }
       - name: Report the pins
-        run: python3 -B ws/freesense-os-base/scripts/ci/pin_report.py ws/freesense-os-base/build/lock.json >> "${GITHUB_STEP_SUMMARY}"
+        run: python3 -B ws/freesense-os-base/scripts/ci/pin_report.py >> "${GITHUB_STEP_SUMMARY}"
       - name: What changed since the last successful build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -174,7 +182,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/results previous
-          earlier=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch 2.0 --status success --limit 1 \
+          earlier=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch main --status success --limit 1 \
             --json databaseId --jq '.[0].databaseId // empty')
           if [ -n "${earlier}" ]; then
             gh run download "${earlier}" --repo "${GITHUB_REPOSITORY}" --name results --dir previous ||
@@ -198,7 +206,7 @@ jobs:
 
   gate-base:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -214,7 +222,7 @@ jobs:
 
   base:
     needs: [check, gate-base]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 240
     env:
@@ -304,7 +312,7 @@ jobs:
 
   gate-packages:
     needs: base
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -320,7 +328,7 @@ jobs:
 
   packages:
     needs: [check, base, gate-packages]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 180
     outputs:
@@ -451,7 +459,7 @@ jobs:
   # build/sign-repo (scripts/ci/signing.md).
   sign:
     needs: [check, packages]
-    if: github.ref == 'refs/heads/2.0' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -461,7 +469,7 @@ jobs:
       base_record_sha256: ${{ steps.release.outputs.base_record_sha256 }}
       system_repository_sha256: ${{ steps.release.outputs.system_repository_sha256 }}
       system_record_sha256: ${{ steps.release.outputs.system_record_sha256 }}
-    environment: signing-2.0
+    environment: signing-${{ inputs.line }}
     permissions:
       contents: read
     steps:
@@ -501,6 +509,8 @@ jobs:
             [ ! -f "${image}" ] || echo "FREESENSE_BUILDER_IMAGE=${PWD}/${image}" >> "${GITHUB_ENV}"
           done
           echo "FREESENSE_IMAGE_CACHE=${RUNNER_TEMP}/freesense-images" >> "${GITHUB_ENV}"
+      - name: Read the public key path of the line
+        run: echo "FREESENSE_PUBLIC_KEY=$(python3 -B build/line.py get signing.pub_key_path)" >> "${GITHUB_ENV}"
       # The key file stays on this throwaway GitHub-hosted runner until the last step shreds it: the release manifest and
       # the test channel are signed after the Optional qualification.
       - name: Sign the repositories and verify each with the public key
@@ -515,18 +525,18 @@ jobs:
           unset SIGNING_KEY_B64
           test -s "${key}"
           echo "FREESENSE_SIGNING_KEY_FILE=${key}" >> "${GITHUB_ENV}"
-          build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/${FREESENSE_PUBLIC_KEY}"
           # The installer medium carries pkg itself, like the Base layer.
-          build/sign-repo "${PWD}/repository/repo" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          build/sign-repo "${PWD}/repository/repo" "${key}" "${PWD}/${FREESENSE_PUBLIC_KEY}"
           pkg=(repository/repo-base/All/pkg-[0-9]*.pkg)
           [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
-          build/sign-repo --pkg "${pkg[0]}" "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          build/sign-repo --pkg "${pkg[0]}" "${PWD}/repository/repo-system" "${key}" "${PWD}/${FREESENSE_PUBLIC_KEY}"
           if [[ "${SIGN_OPTIONAL}" == true ]]; then
-            build/sign-repo --pkg "${pkg[0]}" optional-input/optional "${key}" keys/freesense-2.0-pkg.pub
+            build/sign-repo --pkg "${pkg[0]}" optional-input/optional "${key}" "${FREESENSE_PUBLIC_KEY}"
           fi
       - name: Qualify the signed Optional packages on a clean System
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
-        run: python3 -B build/qualify-optional repository/repo-base repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub
+        run: python3 -B build/qualify-optional repository/repo-base repository/repo-system optional-input/optional "${FREESENSE_PUBLIC_KEY}"
       - name: Record the qualified Optional repository and build manifest
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
         id: optional
@@ -537,7 +547,7 @@ jobs:
           mkdir optional-snapshot
           tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
             --dereference --hard-dereference -C optional-input/optional -cf optional-snapshot/optional-repository.tar .
-          python3 -B build/record_optional.py repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub \
+          python3 -B build/record_optional.py repository/repo-system optional-input/optional "${FREESENSE_PUBLIC_KEY}" \
             optional-snapshot --stage-key "${OPTIONAL_STAGE_KEY}" >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
@@ -602,25 +612,27 @@ jobs:
           [ -z "${FREESENSE_SIGNING_KEY_FILE:-}" ] || shred -u "${FREESENSE_SIGNING_KEY_FILE}" 2>/dev/null || rm -f "${FREESENSE_SIGNING_KEY_FILE}"
 
   publish-optional:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_optional
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_optional
     needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/v2-publish-optional.yml
     with:
+      line: ${{ inputs.line }}
       build_id: ${{ needs.check.outputs.build_id }}
       optional_repository_sha256: ${{ needs.sign.outputs.optional_repository_sha256 }}
       optional_record_sha256: ${{ needs.sign.outputs.optional_record_sha256 }}
 
   publish-system:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_system && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_system && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
     needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud, publish-optional]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/v2-publish-system.yml
     with:
+      line: ${{ inputs.line }}
       build_id: ${{ needs.check.outputs.build_id }}
       base_repository_sha256: ${{ needs.sign.outputs.base_repository_sha256 }}
       base_record_sha256: ${{ needs.sign.outputs.base_record_sha256 }}
@@ -630,7 +642,7 @@ jobs:
 
   gate-image:
     needs: sign
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only && needs.sign.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && !inputs.optional_only && needs.sign.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -646,7 +658,7 @@ jobs:
 
   image:
     needs: [check, sign, gate-image]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.gate-image.result == 'success' && needs.sign.result == 'success' && needs.check.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.gate-image.result == 'success' && needs.sign.result == 'success' && needs.check.result == 'success'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 180
     outputs:
@@ -763,7 +775,7 @@ jobs:
 
   gate-cloud:
     needs: image
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images && !cancelled() && needs.image.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.cloud_images && !cancelled() && needs.image.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -781,7 +793,7 @@ jobs:
   # runner.
   cloud:
     needs: [check, image, gate-cloud]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images && !cancelled() && needs.gate-cloud.result == 'success' && needs.image.result == 'success' && needs.check.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.cloud_images && !cancelled() && needs.gate-cloud.result == 'success' && needs.image.result == 'success' && needs.check.result == 'success'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 240
     outputs:
@@ -884,12 +896,13 @@ jobs:
 
   publish:
     needs: [check, image, cloud, publish-optional, publish-system]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/v2-publish.yml
     with:
+      line: ${{ inputs.line }}
       build_id: ${{ needs.check.outputs.build_id }}
       iso_sha256: ${{ needs.image.outputs.iso_sha256 }}
       cloud_sums_sha256: ${{ needs.cloud.outputs.sums_sha256 }}
