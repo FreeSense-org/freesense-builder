@@ -38,7 +38,7 @@ ESP_MIB = 100
 KERNEL = "FreeBSD-kernel-generic"
 MARKER = "FSASM-OK"
 
-FSTAB = "/dev/gpt/rootfs\t/\tufs\trw\t1\t1\n"
+FSTAB = "/dev/gpt/rootfs\t/\tufs\trw\t1\t0\n"
 LOADER_CONF = """autoboot_delay="1"
 boot_serial="YES"
 boot_multicons="YES"
