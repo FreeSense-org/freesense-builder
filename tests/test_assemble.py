@@ -1,6 +1,7 @@
 """Assembling the builder image from the pinned base package set: build/assemble_builder.py (the parts that need no FreeBSD)."""
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,12 +33,20 @@ class AssembleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not in the package catalogue"):
             assemble.with_dependencies([entry("pkg", ["missing"])], ["pkg"])
 
-    def test_the_disk_has_an_efi_partition_and_a_root_named_for_fstab(self):
-        layout = " ".join(assemble.partition_layout(1))
-        self.assertIn("1:ef00", layout)
-        self.assertIn("2:rootfs", layout)
+    def test_the_disk_is_made_by_freebsd_with_an_efi_partition_and_a_root_named_for_fstab(self):
+        for wanted in ("gpart create -s gpt", "-l efiesp", "-l rootfs", "newfs -U -L rootfs", "BOOTX64.EFI",
+                       "tar -xpf", "--numeric-owner"):
+            self.assertIn(wanted, assemble.INSTALL)
+        self.assertNotIn("makefs", assemble.INSTALL)
         self.assertIn("/dev/gpt/rootfs", assemble.FSTAB)
         self.assertIn("ufs:/dev/gpt/rootfs", assemble.LOADER_CONF)
+
+    def test_the_bootstrap_image_is_an_official_release_pinned_by_sha256(self):
+        entry = json.loads((COMPONENT / "lines/2.0/bootstrap.json").read_text(encoding="utf-8"))
+        self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(entry["url"].startswith("https://download.freebsd.org/releases/VM-IMAGES/"))
+        self.assertTrue(entry["url"].endswith("/" + entry["file"]))
+        self.assertIn("RELEASE", entry["file"])
 
     def test_the_first_boot_prepares_the_databases_then_runs_the_real_rc(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,11 +4,11 @@
 FreeBSD no longer publishes the VM image the 2.0 build used as its build host, so the image is made here from the same
 set that the base layer is made from (build/pinset.py): every appliance package of the pinned set (and the kernel
 GENERIC) is unpacked into a directory tree on a Linux host, a few configuration files are written, and the tree becomes a
-GPT disk (EFI system partition with the set's loader, UFS root made by makefs). pkg(8) comes from the package repository of
+GPT disk (EFI system partition with the set's loader, UFS root) made by FreeBSD itself in a bootstrap VM (see `disk`). pkg(8) comes from the package repository of
 lock.json packages.repository, because the base set only has its bootstrap stub. What a package's install script would do
 (the password database, the capability database, /firstboot) is done by /etc/rc on the first boot, before the real rc.
 
-Needs root (file ownership), makefs, sgdisk, mkfs.vfat, mtools, qemu-img; with --smoke also QEMU with KVM, OVMF, xorriso:
+Needs root (file ownership), tar, zstd, qemu-img, QEMU with KVM, OVMF and xorriso (the bootstrap VM and, with --smoke, the test boot):
 the image is booted the way build/vm.py boots the build host, installs the build host packages from the locked repository
 and runs them. Every download is checked against the pinned catalogue. Nothing is signed or uploaded here.
 """
@@ -127,57 +127,64 @@ def run(command: list, **options) -> subprocess.CompletedProcess:
     return subprocess.run([str(part) for part in command], check=True, **options)
 
 
-def partition_layout(total_mib: int) -> list[str]:
-    """sgdisk arguments: an EFI system partition and the UFS root, named for /etc/fstab and the loader."""
-    return ["-n", f"1:2048:+{ESP_MIB}M", "-t", "1:ef00", "-c", "1:efiesp", "-n", "2:0:0", "-t", "2:a503", "-c", "2:rootfs"]
+# The filesystem is made by FreeBSD itself. Ubuntu's makefs (a NetBSD tool) writes an image FreeBSD does not read like its own:
+# the UFS2 superblock is at the wrong offset for the loader, and the UFS1 variant makes init and fsck reject the file system
+# (owners, "unexpected inconsistency"). So an official FreeBSD release image (lines/<line>/bootstrap.json, pinned by sha256)
+# is booted once as a tool: it gets the unpacked tree as a tar on one disk and an empty disk, partitions it (GPT, EFI system
+# partition with the set's loader, UFS root), runs newfs and tar, and powers off. The result is a disk FreeBSD made.
+BOOTSTRAP = "bootstrap.json"
+INSTALL = """\
+t=$(disk fstarget)
+s=$(disk fstree)
+echo "FSASM target $t tree $s"
+g=${t#/dev/}
+gpart create -s gpt "$g"
+gpart add -t efi -a 1m -s %dm -l efiesp "$g"
+gpart add -t freebsd-ufs -a 1m -l rootfs "$g"
+newfs_msdos -F 32 -c 1 -L EFISYS "${t}p1"
+newfs -U -L rootfs "${t}p2"
+mkdir -p /mnt/target /mnt/esp
+mount "${t}p2" /mnt/target
+tar -xpf "$s" -C /mnt/target --numeric-owner
+[ -s /mnt/target/boot/kernel/kernel ] && [ -s /mnt/target/boot/loader.efi ] && [ -s /mnt/target/etc/rc.freesense-real ]
+mount -t msdosfs "${t}p1" /mnt/esp
+mkdir -p /mnt/esp/EFI/BOOT
+cp /mnt/target/boot/loader.efi /mnt/esp/EFI/BOOT/BOOTX64.EFI
+umount /mnt/esp
+umount /mnt/target
+echo FSASM-DISK-DONE
+""" % ESP_MIB
 
 
-def partition(image: Path, number: int) -> tuple[int, int]:
-    """(first sector, sectors) of a partition, from sgdisk."""
-    text = subprocess.run(["sgdisk", "-i", str(number), str(image)], check=True, capture_output=True, text=True).stdout
-    first = last = None
-    for line in text.splitlines():
-        if line.startswith("First sector:"):
-            first = int(line.split()[2])
-        elif line.startswith("Last sector:"):
-            last = int(line.split()[2])
-    if first is None or last is None:
-        raise ValueError(f"no partition {number} in {image}")
-    return first, last - first + 1
-
-
-# Ubuntu's makefs writes the superblock at the UFS1 offset even for version=2, which FreeBSD's loader rejects, so the root is UFS1.
-# It also overflows a 32-bit offset on images over 2 GiB, so it sizes the image to the content (plus 15% free)
-# and the first boot grows the filesystem to the partition (growfs_enable).
+def bootstrap_image(directory: Path, work: Path) -> Path:
+    """The pinned official FreeBSD release image, unpacked to a qcow2 (checked against the pinned sha256 first)."""
+    entry = json.loads((directory / BOOTSTRAP).read_text(encoding="utf-8"))
+    packed = source.fetch_file(work / "download" / entry["file"], [entry["url"]], entry["sha256"], None)
+    unpacked = work / "bootstrap.qcow2"
+    with lzma.open(packed) as stream, unpacked.open("wb") as target:
+        shutil.copyfileobj(stream, target, 1 << 20)
+    return unpacked
 
 
 def disk(root: Path, work: Path, output: Path) -> Path:
-    """GPT disk with the ESP (loader.efi as the removable-media boot file) and the makefs root; returned as a qcow2."""
-    loader = root / "boot/loader.efi"
-    if not loader.is_file():
+    """The tree as a bootable GPT disk, made inside the bootstrap VM; returned as a qcow2."""
+    import vm
+    if not (root / "boot/loader.efi").is_file():
         raise ValueError("the base set has no /boot/loader.efi")
-    raw = work / "builder.raw"
-    total = ESP_MIB + ROOT_GIB * 1024 + 4
-    with raw.open("wb") as stream:
-        stream.truncate(total * 1024 * 1024)
-    run(["sgdisk", "-o", *partition_layout(total), raw])
-    esp, root_sectors = work / "esp.img", work / "root.img"
-    first_esp, sectors_esp = partition(raw, 1)
-    first_root, sectors_root = partition(raw, 2)
-    with esp.open("wb") as stream:
-        stream.truncate(sectors_esp * 512)
-    run(["mkfs.vfat", "-F", "32", "-n", "EFISYS", esp])
-    run(["mmd", "-i", esp, "::EFI", "::EFI/BOOT"])
-    run(["mcopy", "-i", esp, loader, "::EFI/BOOT/BOOTX64.EFI"])
-    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=1", "-b", "15%", "-f", "15%", root_sectors, root])
-    if root_sectors.stat().st_size > sectors_root * 512:
-        raise ValueError(f"the root image ({root_sectors.stat().st_size} bytes) does not fit its partition")
-    for image, first in ((esp, first_esp), (root_sectors, first_root)):
-        run(["dd", f"if={image}", f"of={raw}", "bs=512", f"seek={first}", "conv=notrunc", "status=none"])
+    tree, target = work / "tree.raw", work / "target.raw"
+    run(["tar", "-cf", tree, "--numeric-owner", "--owner=0", "--group=0", "-C", root, "."])
+    with target.open("wb") as stream:
+        stream.truncate((ESP_MIB + ROOT_GIB * 1024 + 4) * 1024 * 1024)
+    base = bootstrap_image(release_line.active().directory, work)
+    directory = work / "bootstrap"
+    directory.mkdir(parents=True, exist_ok=True)
+    vm.boot(directory, base, {"fstree": (tree, True), "fstarget": (target, False)},
+            lambda nonce: vm.guest_script(nonce, "", [], False, INSTALL), 0, 1800)
     output.parent.mkdir(parents=True, exist_ok=True)
-    run(["qemu-img", "convert", "-O", "qcow2", "-c", raw, output])
-    for image in (raw, esp, root_sectors):
-        image.unlink()
+    run(["qemu-img", "convert", "-O", "qcow2", "-c", target, output])
+    for path in (tree, target, base):
+        path.unlink()
+    shutil.rmtree(directory, ignore_errors=True)
     return output
 
 

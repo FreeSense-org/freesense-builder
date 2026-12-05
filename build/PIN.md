@@ -70,3 +70,24 @@ starts no build (release policy R6); R2 is written only by this workflow (R7).
 after FreeBSD's weekly set, alone among the 1.x schedules; it runs only when the repository variable `V2_PIN_ENABLED` is `true`.
 The first run has to seed the mirror with the current pin (the set in the lock must still be what `base_weekly` publishes, or be
 supplied by a person); the builder image under `builder-image/` is seeded separately because FreeBSD no longer publishes it.
+
+## The builder image
+
+`build/assemble_builder.py` makes the builder image from the pinned set (the same catalogue the base layer is made from):
+every appliance package, `FreeBSD-kernel-generic` and `pkg` (from the locked `latest` repository) are unpacked into a tree,
+`/etc/rc` is wrapped so the first boot does what the packages' install scripts would (password and capability databases,
+`/firstboot`), and `loader.conf`, `rc.conf` and `fstab` are written.
+
+The file system is made by FreeBSD, not by Ubuntu's `makefs`. Ubuntu's `makefs` is the NetBSD tool: its UFS2 superblock sits
+where FreeBSD's loader does not look, and its UFS1 output made init and fsck reject the root (ownership, "unexpected
+inconsistency"). So the official FreeBSD release image pinned in `lines/<line>/bootstrap.json` (URL and sha256 from the
+release's `CHECKSUM.SHA256`; fetched with `source.fetch_file`, which verifies the sha256) is booted once as a tool under QEMU.
+It gets the tree as a tar on one virtio disk and an empty disk; its user-data script runs `gpart` (GPT: FAT32 ESP with the
+pinned set's `loader.efi` as `EFI/BOOT/BOOTX64.EFI`, `freebsd-ufs` labelled `rootfs`), `newfs -U -L rootfs`, `tar -xpf` with
+owners, and powers off. The target disk becomes the qcow2 (`qemu-img convert -c`). The bootstrap release only has to run
+gpart, newfs and tar, so its version does not have to match the pinned set. Bump `bootstrap.json` when the release is
+withdrawn from download.freebsd.org.
+
+`v2-pin.yml image_test=true` runs this on a hosted runner without secrets or R2 access and boots the result (the smoke test).
+Filling the lock's `builder_image` entry (file `<name>.qcow2.xz`, sha256, size, mirror URL below `builder-image/<sha>/`) is
+done by the pin run after the image is uploaded; it is never edited by hand and image_test does not upload.

@@ -1,0 +1,6 @@
+{
+	"comment": "The official FreeBSD release image that is booted once as a tool to make the builder image's file system (build/assemble_builder.py). sha256 from CHECKSUM.SHA256 of the release directory.",
+	"file": "FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz",
+	"url": "https://download.freebsd.org/releases/VM-IMAGES/15.1-RELEASE/amd64/Latest/FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz",
+	"sha256": "e4ca4db889f8559c9b9dfcacc70405c038476f4b6d41649b152d3809a2ed9e1f"
+}
