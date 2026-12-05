@@ -163,7 +163,7 @@ def disk(root: Path, work: Path, output: Path) -> Path:
     run(["mkfs.vfat", "-F", "32", "-n", "EFISYS", esp])
     run(["mmd", "-i", esp, "::EFI", "::EFI/BOOT"])
     run(["mcopy", "-i", esp, loader, "::EFI/BOOT/BOOTX64.EFI"])
-    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=2,label=rootfs", "-s", str(sectors_root * 512), root_sectors, root])
+    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=2", "-s", str(sectors_root * 512), root_sectors, root])
     for image, first in ((esp, first_esp), (root_sectors, first_root)):
         run(["dd", f"if={image}", f"of={raw}", "bs=512", f"seek={first}", "conv=notrunc", "status=none"])
     output.parent.mkdir(parents=True, exist_ok=True)
