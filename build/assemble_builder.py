@@ -118,8 +118,9 @@ def configuration(root: Path) -> None:
 
 
 def unpack(package: Path, root: Path) -> None:
-    """The files of one package, without its +MANIFEST and the other metadata."""
-    subprocess.run(["tar", "--zstd", "-xpf", str(package), "-C", str(root), "--numeric-owner", "--exclude=+*"], check=True)
+    """The files of one package, without its +MANIFEST and the other metadata. Everything is root:wheel: the archives carry the
+    owner of the build user and pkg would apply the manifest owner at install time, which this minimal image does not need."""
+    subprocess.run(["tar", "--zstd", "-xpf", str(package), "-C", str(root), "--numeric-owner", "--owner=0", "--group=0", "--exclude=+*"], check=True)
 
 
 def run(command: list, **options) -> subprocess.CompletedProcess:
