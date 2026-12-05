@@ -26,12 +26,13 @@ import lab_accept
 
 CACHE = ROOT.parents[1] / "local-output/stock-packages"
 BUILDER_DIRECTORY = "/build/v2-pkg/stock"
+LINE = os.environ.get("FREESENSE_LINE", "2.0")
 
 
 def main() -> int:
     build = ROOT / "freesense-os-base/build"
-    lock = json.loads((build / "lock.json").read_text(encoding="utf-8"))
-    base = json.loads((build / "base-provides.json").read_text(encoding="utf-8"))
+    lock = json.loads((build.parent / "lines" / LINE / "lock.json").read_text(encoding="utf-8"))
+    base = json.loads((build.parent / "lines" / LINE / "base-provides.json").read_text(encoding="utf-8"))
     repository = lock["packages"]["repository"]
     CACHE.mkdir(parents=True, exist_ok=True)
     archive = CACHE / "packagesite.pkg"

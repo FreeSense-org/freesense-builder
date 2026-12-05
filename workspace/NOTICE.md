@@ -32,7 +32,7 @@ change-set in `freesense-os-base/patches`.
   from Team Cymru (https://www.team-cymru.org/Services/Bogons/), as FreeSense 1.2 did. They are not part of the package.
 
 ## Third-party contributions fetched at build time
-- intel-ipsec-mb (BSD-3-Clause) and NASM (BSD-2-Clause), pinned in `freesense-os-base/build/lock.json`.
+- intel-ipsec-mb (BSD-3-Clause) and NASM (BSD-2-Clause), pinned in `lines/2.0/lock.json` of the build repository.
 
 ## Two-factor authentication
 - The TOTP code (`Auth/TwoFactor`, RFC 6238) and the QR code encoder (`assets/shared/qr-code.js`, ISO/IEC 18004) are

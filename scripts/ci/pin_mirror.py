@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Keep the pinned FreeBSD base package set in our own R2 and propose the next pin (2.0 only).
 
-usage: pin_mirror.py plan     --lock build/lock.json --work DIR
-       pin_mirror.py mirror   --lock build/lock.json --work DIR          (needs the broker credential; only v2-pin.yml)
-       pin_mirror.py propose  --lock build/lock.json --work DIR --output DIR
+usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR
+       pin_mirror.py mirror   --lock lines/<line>/lock.json --work DIR          (needs the broker credential; only v2-pin.yml)
+       pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --output DIR
 
 `plan` reads FreeBSD's base_weekly catalogue, verifies its signature, and says whether it is newer than the set the lock
 pins (and whether our mirror already holds it). Nothing newer is not a failure: the pin stays.
@@ -38,9 +38,10 @@ import publish  # noqa: E402
 import record_base  # noqa: E402
 import source  # noqa: E402
 
-ROLE = "v2-mirror-writer"
-BUCKET = "freesense-pkg2"
-KEY_PREFIX = "pin"
+LINE = publish.LINE
+ROLE = LINE.role("mirror")
+BUCKET = LINE.data["r2"]["bucket_pkg"]
+KEY_PREFIX = LINE.data["r2"]["pin_prefix"].split("/")[0]
 SETS = f"{pinset.PREFIX}/sets"
 ATTEMPTS = 4
 GITHUB = "https://api.github.com/repos/freebsd/freebsd-src"
@@ -270,7 +271,7 @@ def propose(lock: dict, archive: Path, entries: list[dict], fingerprint: str, de
     identifier = pinset.set_id(entries)
     commit, osversion = snapshot_commit(entries, fetch_json)
     destination.mkdir(parents=True, exist_ok=True)
-    fields = {"freebsd_base": {"set": identifier, "version": f"16.snap{identifier}", "catalogue_sha256": source.sha256(archive),
+    fields = {"freebsd_base": {"set": identifier, "version": f"{lock['freebsd_base']['version'].split('.')[0]}.snap{identifier}", "catalogue_sha256": source.sha256(archive),
                                "key_sha256": fingerprint},
               "freebsd_source": {"commit": commit, "osversion": osversion}}
     (destination / "lock-proposal.json").write_text(json.dumps(fields, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -284,7 +285,7 @@ def propose(lock: dict, archive: Path, entries: list[dict], fingerprint: str, de
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("plan", "mirror", "propose"))
-    parser.add_argument("--lock", type=Path, required=True)
+    parser.add_argument("--lock", type=Path, default=LINE.directory / "lock.json", help="default: lines/<line>/lock.json")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -293,7 +294,7 @@ def main() -> None:
     archive, entries, fingerprint = upstream(entry, args.work)
     held = mirror_ids(entry)
     verdict = decide(entry, entries, archive, held)
-    lines = [f"## 2.0 FreeBSD base pin", f"- pinned set {verdict['pinned']}, upstream base_weekly is {verdict['set']}, mirror holds "
+    lines = [f"## {LINE.name} FreeBSD base pin", f"- pinned set {verdict['pinned']}, upstream base_weekly is {verdict['set']}, mirror holds "
              f"{', '.join(held) or 'nothing'}"]
     if not verdict["kept_ok"]:
         lines.append(f"- WARNING: the lock's set {entry['set']} is not among the newest {pinset.PIN_KEEP} of the mirror")

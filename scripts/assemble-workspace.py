@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lay the FreeSense 2.0 repository checkouts out as the one workspace the checks and the build driver expect.
+"""Lay the repository checkouts of the active line out as the one workspace the checks and the build driver expect.
 
 usage: assemble-workspace.py --repos DIR --dest DIR [--optional NAME ...]
 
@@ -15,16 +15,20 @@ import shutil
 import subprocess
 import sys
 
-PRODUCTS = ("freesense", "freesense-os-base", "freesense-system-ports", "freesense-packages")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
+import line  # noqa: E402
+
+WORKSPACE = line.active().workspace
+PRODUCTS = (WORKSPACE.product, WORKSPACE.build_checkout, WORKSPACE.system_ports, WORKSPACE.packages)
 SITES = ("freesense-docs", "freesense.org", "freesense-security")
 ROOT_DOCUMENTS = ("AGENTS.md", "README.md", "NOTICE.md", ".gitignore", ".gitattributes")
 # repository -> ((workspace path, repository path), ...); "" is the root. A longer repository path wins.
 LAYOUT = {
-    "freesense": (("freesense", ""), ("freesense-native", "native")),
-    "freesense-os-base": (("freesense-os-base", ""), ("tools", "workspace/tools"), ("planning", "workspace/planning"),
-                          *((name, f"workspace/{name}") for name in ROOT_DOCUMENTS)),
-    "freesense-system-ports": (("freesense-system-ports", ""),),
-    "freesense-packages": (("freesense-packages", ""),),
+    WORKSPACE.product: ((WORKSPACE.product, ""), (WORKSPACE.native, "native")),
+    WORKSPACE.build_checkout: ((WORKSPACE.build_checkout, ""), ("tools", "workspace/tools"), ("planning", "workspace/planning"),
+                               *((name, f"workspace/{name}") for name in ROOT_DOCUMENTS)),
+    WORKSPACE.system_ports: ((WORKSPACE.system_ports, ""),),
+    WORKSPACE.packages: ((WORKSPACE.packages, ""),),
     # The website repositories keep their own content; the 2.0 modules live in v2/ and only those are checked here.
     "freesense-docs": (("freesense-docs/.github", ".github"),),
     "freesense.org": (("freesense.org", "v2"), ("freesense.org/.github", ".github")),

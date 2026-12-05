@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload one experimental 2.0 build to the downloads bucket, with a short-lived credential from the broker.
+"""Upload one experimental build of the active line to the downloads bucket, with a short-lived credential from the broker.
 
 usage: publish.py --build-id ID --installer DIR --cloud DIR --results DIR --iso-sha256 HEX --cloud-sums-sha256 HEX
 
@@ -28,18 +28,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BROKER = "https://r2-credentials.freesense.org/v1/credentials"
-AUDIENCE = "https://r2-credentials.freesense.org"
-ROLE = "v2-download-writer"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "build"))
+import line  # noqa: E402
+
+LINE = line.active()
+BROKER = LINE.data["broker"]["url"]
+AUDIENCE = LINE.data["broker"]["audience"]
+ROLE = LINE.role("download")
 REQUEST_SCHEMA = "fsbuild.credential-request/v1"
 RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1"
 # What the broker must answer with; another bucket, endpoint or prefix is refused. None of these is a secret.
-ENDPOINT = "https://b82cfe18700f7455daff39e87a6a323b.r2.cloudflarestorage.com"
-BUCKET = "freesense-downloads"
-PREFIX = "v2"
+ENDPOINT = LINE.data["r2"]["endpoint"]
+BUCKET = LINE.data["r2"]["bucket_downloads"]
+PREFIX = LINE.prefix
 RELEASES = f"{PREFIX}/releases/devel"
-PUBLIC = "https://downloads.freesense.org"
-BUILD_ID = re.compile(r"2\.[0-9]+\.[0-9]+-dev\.[0-9]{8}\.[0-9]+")
+PUBLIC = LINE.data["r2"]["host_downloads"]
+BUILD_ID = LINE.build_id_pattern
 HEX = re.compile(r"[0-9a-f]{64}")
 # One conditional PutObject: R2 takes at most 5 GiB minus 5 MiB.
 MAX_OBJECT = 5 * 1024 ** 3 - 5 * 1024 ** 2
@@ -68,7 +72,7 @@ def require(condition, message: str) -> None:
 
 def verified_iso(build_id: str, installer: Path, results: Path, expected: str) -> tuple[Path, dict]:
     images = sorted(installer.rglob("*.iso"))
-    require([path.name for path in images] == [f"FreeSense-{build_id}-amd64.iso"], "the installer artifact does not hold this build's ISO")
+    require([path.name for path in images] == [f"FreeSense-{build_id}-{LINE.arch}.iso"], "the installer artifact does not hold this build's ISO")
     manifest = load(results / "iso/manifest.json")
     require(manifest.get("build_id") == build_id and manifest.get("iso") == images[0].name, "the installer manifest is of another build")
     require(manifest.get("repository_signed") is True, "only an installer from a signed repository is published")
@@ -87,7 +91,7 @@ def verified_cloud(build_id: str, cloud: Path, expected: str) -> tuple[list[tupl
     require(manifest.get("build_id") == build_id, "the cloud manifest is of another build")
     require(manifest.get("repository_signed") is True, "only images from a signed build are published")
     listed = dict(line.split("  ", 1)[::-1] for line in sums.read_text(encoding="utf-8").splitlines())
-    names = {f"FreeSense-{build_id}-amd64-{filesystem}.{form}.xz" for filesystem in FILESYSTEMS for form in FORMATS}
+    names = {f"FreeSense-{build_id}-{LINE.arch}-{filesystem}.{form}.xz" for filesystem in FILESYSTEMS for form in FORMATS}
     require(set(listed) == names == {entry["file"] for entry in manifest.get("files", [])}, "the cloud image set is not complete")
     smoke = load(cloud / "cloud-smoke.json")
     tested = {entry["file"]: entry["sha256"] for entry in smoke.get("images", [])}
@@ -103,7 +107,7 @@ def verified_cloud(build_id: str, cloud: Path, expected: str) -> tuple[list[tupl
 def release(build_id: str, installer: Path, cloud: Path, results: Path, iso_sha256: str, sums_sha256: str,
             staging: Path) -> list[tuple[str, Path, str]]:
     """The objects of a release as (name, file, sha256), in upload order; complete.json is last."""
-    require(BUILD_ID.fullmatch(build_id), "the build ID is not X.Y.Z-dev.YYYYMMDD.N of the 2.0 line")
+    require(BUILD_ID.fullmatch(build_id), f"the build ID is not X.Y.Z-dev.YYYYMMDD.N of the {LINE.name} line")
     require(HEX.fullmatch(iso_sha256) and HEX.fullmatch(sums_sha256), "the build runner's checksums are missing")
     iso, iso_manifest = verified_iso(build_id, installer, results, iso_sha256)
     images, cloud_manifest = verified_cloud(build_id, cloud, sums_sha256)
@@ -117,12 +121,12 @@ def release(build_id: str, installer: Path, cloud: Path, results: Path, iso_sha2
     sums = staging / "SHA256SUMS"
     sums.write_text("".join(f"{entry['sha256']}  {entry['file']}\n" for entry in listing), encoding="utf-8", newline="\n")
     manifest = staging / "manifest.json"
-    manifest.write_text(json.dumps({"schema": "freesense.v2-release/v1", "build_id": build_id, "line": "2.0",
+    manifest.write_text(json.dumps({"schema": LINE.schema("release"), "build_id": build_id, "line": LINE.name,
                                     "experimental": True, "channel": None, "files": listing, "installer": iso_manifest,
                                     "cloud": cloud_manifest}, indent=1) + "\n", encoding="utf-8", newline="\n")
     files += [(path, sha256(path)) for path in (sums, changes, manifest)]
     complete = staging / "complete.json"
-    complete.write_text(json.dumps({"schema": "freesense.v2-complete/v1", "build_id": build_id,
+    complete.write_text(json.dumps({"schema": LINE.schema("complete"), "build_id": build_id,
                                     "objects": [{"file": path.name, "sha256": digest, "size": path.stat().st_size}
                                                 for path, digest in files]}, indent=1) + "\n", encoding="utf-8", newline="\n")
     files.append((complete, sha256(complete)))
@@ -191,7 +195,7 @@ class Session:
         answer = request_json(urllib.request.Request(
             BROKER, data=json.dumps({"schema_version": REQUEST_SCHEMA, "role": self.role}).encode(), method="POST",
             headers={"Authorization": f"Bearer {identity}", "Content-Type": "application/json", "Accept": "application/json",
-                     "User-Agent": "freesense-v2-publish"}), "the credential broker", self.fetcher)
+                     "User-Agent": LINE.user_agent}), "the credential broker", self.fetcher)
         # Mask before anything else can print them.
         for name in ("access_key_id", "secret_access_key", "session_token"):
             require(isinstance(answer.get(name), str) and answer[name] and "\n" not in answer[name], f"the broker answer has no {name}")
@@ -258,7 +262,7 @@ def main() -> None:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as stream:
-            stream.write(f"## Experimental 2.0 build {args.build_id}\n\n" + "".join(f"- {PUBLIC}/{key}\n" for key in keys))
+            stream.write(f"## Experimental {LINE.name} build {args.build_id}\n\n" + "".join(f"- {PUBLIC}/{key}\n" for key in keys))
 
 
 if __name__ == "__main__":

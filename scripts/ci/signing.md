@@ -1,11 +1,14 @@
 # Signing the 2.0 package repository
 
+Line-specific names below (environments, secret, key files, broker roles) are the values of `lines/2.0/line.json`; see
+`docs/lines.md`.
+
 Contract between `.github/workflows/v2-build.yml` and the build driver.
 
 - The `repo` stage writes an unsigned repository to `<work>/out/repo`. Its stage key must not depend on signature
   files, so that the later `iso` stage keeps the signed repository instead of building it again.
 - `build/sign-repo REPOSITORY KEYFILE PUBLICKEY` signs REPOSITORY in place, in a throwaway VM from the pinned image of
-  `build/lock.json` on a GitHub-hosted `ubuntu-24.04` runner with `/dev/kvm`, QEMU, OVMF, xorriso and zstd. It needs only
+  `lines/<line>/lock.json` on a GitHub-hosted `ubuntu-24.04` runner with `/dev/kvm`, QEMU, OVMF, xorriso and zstd. It needs only
   the `build/` folder. It verifies with PUBLICKEY: `pkg update` exits 0 even when a signature is wrong (pkg 2.9.3), so
   the check is that every package is visible with that key and none with another.
 - The `sign` job is GitHub-hosted and the other heavy jobs run on the shared self-hosted runner: the private key never
@@ -14,7 +17,7 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
 - The public key is `keys/freesense-2.0-pkg.pub`, kept byte for byte (`.gitattributes`). The installer and the installed
   system trust that file (`signature_type: "pubkey"`); an unsigned or differently signed repository is refused.
 - The private key exists only as the secret `FREESENSE_2_PKG_SIGNING_KEY_B64` of the environment `signing-2.0` in
-  freesense-os-base, which accepts the branch `2.0` only. Only the `sign` job names it;
+  the build repository, whose environment accepts the branch `main` only (`branch` of `lines/<line>/line.json`). Only the `sign` job names it;
   `scripts/ci/workflow_lint.py` fails on any other use.
 - The key is the 2.0 release key (created 2026-12-03; the earlier test key is retired and the publisher rejects it).
   One key signs both the System and the Optional repository. The SHA-256 of the public key file (exact bytes) is
@@ -52,7 +55,7 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
   A device that reads between the two PUTs sees a signature that does not match and reads again at its next check. The
   channel file of the earlier format (build 35) is replaced once; one of any other schema never.
 - Channels: every build run moves `test` only (`publish_system.py` has no other choice). `devel` is moved only by
-  `v2-promote.yml` (workflow_dispatch on `2.0`, environment `publish-2.0`, broker role `v2-promote-writer`: the objects
+  `v2-promote.yml` (workflow_dispatch on `main`, environment `publish-2.0`, broker role `v2-promote-writer`: the objects
   `v2/channels/devel.json` and `.sig`). The lint rejects any other workflow that names `--promote`, `--channel`,
   `v2-promote-writer` or `channels/devel`.
 
@@ -81,7 +84,7 @@ Root changes (new version, rotation, revocation): on the machine with the root k
    reads the public pkg2 (trust root, test channel, manifest), writes `promotion/devel.json` (sequence = live devel + 1,
    `updated` now, `expires` +30 days) and `devel.json.sig`, and prints the digest of the exact bytes and the two values
    `promote_document` (base64 of the file) and `promote_signature`. The proposal is valid for 24 hours.
-2. `gh workflow run v2-promote.yml --ref 2.0 -f promote_document=... -f promote_signature=... -f rollback=false
+2. `gh workflow run v2-promote.yml --ref main -f line=2.0 -f promote_document=... -f promote_signature=... -f rollback=false
    -f soak_days=3 -f soak_note="..."`, approved in `publish-2.0`. The job checks the soak inputs, then
    `publish_system.py --promote`: signature against the trust root (role promote for devel, key not revoked), canonical
    form, `updated` within 24 hours, sequence = stored + 1, the release equals the test channel's (unless `rollback=true`,
@@ -92,7 +95,7 @@ Root changes (new version, rotation, revocation): on the machine with the root k
 
 ## Weekly job
 
-`v2-weekly.yml` (dispatch only on `2.0`) runs `build/build check`, compares the digest of the resolved upstream packages
+`v2-weekly.yml` (dispatch only on `main`) runs `build/build check`, compares the digest of the resolved upstream packages
 with `sources.deps_digest` of the release the test channel names (`scripts/ci/weekly.py`), stops when equal, otherwise
 starts `v2-build.yml` with `security=true`, waits for it and opens an issue when the check or the build fails. It
 publishes nothing itself and only the test channel moves. First runs are manual. The schedule needs the stub

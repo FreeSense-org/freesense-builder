@@ -30,6 +30,10 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "build"))
+import line  # noqa: E402
+
+LINE = line.active()
 GIB = 1024 ** 3
 # A job that carries one of these labels runs on, or waits for, the self-hosted runner.
 RUNNER_LABELS = {"build-runner", "self-hosted"}
@@ -41,7 +45,7 @@ BUILDS_ON_RUNNER = {
     "stable.yml": ("queue-development",),
     "release.yml": ("publish-download",),
 }
-OWN = re.compile(r"^v2-[\w.-]+\.yml$")
+OWN = re.compile(rf"^{re.escape(LINE.data['workflows']['prefix'])}[\w.-]+\.yml$")
 BUSY = ("queued", "in_progress", "waiting", "pending", "requested")
 WINDOW_START, WINDOW_END, DEADLINE_HOUR = 20, 2, 6  # UTC
 POLL_SECONDS, STOP_SECONDS, API_FAILURES = 120, 120, 3
@@ -82,8 +86,8 @@ def blocking(runs: list[dict], upcoming: bool = True) -> list[str]:
     return found
 
 
-def api(path: str) -> dict:
-    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+def api(path: str, repository: str | None = None) -> dict:
+    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{repository or os.environ['GITHUB_REPOSITORY']}/{path}"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
                                                    "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -107,11 +111,21 @@ def read_runs(fetch=api) -> list[dict]:
     return list(runs.values())
 
 
+def read_all_runs(fetch=api) -> list[dict]:
+    """The unfinished runs of this repository's other workflows and of every repository that has priority for the runner
+    (line.json runner.priority_repositories: the 1.x repository, which is not this one)."""
+    runs = read_runs(fetch)
+    for repository in LINE.data["runner"]["priority_repositories"]:
+        if repository != os.environ.get("GITHUB_REPOSITORY"):
+            runs += read_runs(lambda path, repository=repository: fetch(path, repository))
+    return runs
+
+
 def window_ignored() -> bool:
     return os.environ.get("IGNORE_WINDOW") == "true"
 
 
-def gate(now: datetime, reader=read_runs) -> list[str]:
+def gate(now: datetime, reader=read_all_runs) -> list[str]:
     """Why a 2.0 job may not start now; empty when it may."""
     reasons = []
     if not window_ignored() and not in_window(now):
@@ -138,7 +152,7 @@ def stop(process: subprocess.Popen, seconds: int = STOP_SECONDS) -> None:
     process.wait()
 
 
-def watch(command: list[str], reader=read_runs, poll: float = POLL_SECONDS, now=lambda: datetime.now(timezone.utc)) -> int:
+def watch(command: list[str], reader=read_all_runs, poll: float = POLL_SECONDS, now=lambda: datetime.now(timezone.utc)) -> int:
     # The build gets no token.
     environment = {name: value for name, value in os.environ.items() if name not in ("GH_TOKEN", "GITHUB_TOKEN")}
     end = None if window_ignored() else deadline(now())

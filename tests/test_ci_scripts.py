@@ -74,12 +74,12 @@ class WorkflowRules(unittest.TestCase):
     def test_only_the_signing_job_names_the_key(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
         self.assertEqual(1, build.count("secrets."))
-        self.assertEqual(1, build.count("environment: signing-2.0"))
+        self.assertEqual(1, build.count("environment: signing-${{ inputs.line }}"))
         # The same text in another file, another job, with another secret or environment, or without its limits.
         self.assertRefused(build)
         for old, new in (("\n  sign:\n", "\n  other:\n"), ("FREESENSE_2_PKG_SIGNING_KEY_B64 }}", "OTHER }}"),
-                         ("environment: signing-2.0", "environment: production"),
-                         ("if: github.ref == 'refs/heads/2.0' && github.event_name", "if: github.event_name"),
+                         ("environment: signing-${{ inputs.line }}", "environment: production"),
+                         ("if: github.ref == 'refs/heads/main' && github.event_name", "if: github.event_name"),
                          ("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n")):
             self.assertIn(old, build)
             self.assertRefused(build.replace(old, new), build=True)
@@ -103,12 +103,12 @@ class WorkflowRules(unittest.TestCase):
                 ("      - name: Throw away the kept results\n", "      - run: sudo true\n      - name: Throw away the kept results\n"),
                 ("      - name: Throw away the kept results\n", "      - run: mkdir /tmp/x\n      - name: Throw away the kept results\n"),
                 ("runner.py clean", "runner.py other"),
-                ("  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/2.0' && github.event_name == "
+                ("  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/main' && github.event_name == "
                  "'workflow_dispatch'\n    runs-on: ubuntu-24.04\n",
-                 "  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/2.0' && github.event_name == "
+                 "  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/main' && github.event_name == "
                  "'workflow_dispatch'\n    runs-on: [self-hosted, build-runner]\n"),
-                ("  check:\n    if: github.ref == 'refs/heads/2.0'\n    runs-on: ubuntu-24.04\n",
-                 "  check:\n    if: github.ref == 'refs/heads/2.0'\n    runs-on: [self-hosted, build-runner]\n")):
+                ("  check:\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-24.04\n",
+                 "  check:\n    if: github.ref == 'refs/heads/main'\n    runs-on: [self-hosted, build-runner]\n")):
             self.assertIn(old, build)
             self.assertRefused(build.replace(old, new), build=True)
         # In any other file the runner is refused outright.
@@ -121,9 +121,9 @@ class WorkflowRules(unittest.TestCase):
         self.assertRefused(publisher)
         for old, new in (
                 ("  workflow_call:\n", "  workflow_dispatch:\n  workflow_call:\n"),
-                ("environment: publish-2.0", "environment: production"),
+                ("environment: publish-${{ inputs.line }}", "environment: production"),
                 ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n"),
-                ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'\n", ""),
+                ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'\n", ""),
                 ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
                 ("actions/download-artifact@", "actions/upload-artifact@"),
                 ("jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"),
@@ -136,7 +136,7 @@ class WorkflowRules(unittest.TestCase):
             publisher = (WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertEqual([], workflow_lint.lint(publisher, publish=True), name)
             self.assertRefused(publisher)
-            for old, new in (("environment: publish-2.0", "environment: production"),
+            for old, new in (("environment: publish-${{ inputs.line }}", "environment: production"),
                              ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
                              ("actions/download-artifact@", "actions/upload-artifact@"),
                              ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n")):
@@ -149,9 +149,9 @@ class WorkflowRules(unittest.TestCase):
         # The same text under another name names the devel-only options.
         self.assertTrue(any("devel channel" in problem for problem in workflow_lint.lint(promote, publish=True)))
         for old, new in (("  workflow_dispatch:\n", "  workflow_dispatch:\n  workflow_call:\n"),
-                         ("environment: publish-2.0", "environment: production"),
+                         ("environment: publish-${{ inputs.line }}", "environment: production"),
                          ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n"),
-                         ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'\n", ""),
+                         ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'\n", ""),
                          ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
                          ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/upload-artifact@3d3c42e5aac5ba805825da76410c181273ba90b1"),
                          ("< 3 ))", "< 0 ))"),
@@ -205,7 +205,7 @@ class WorkflowRules(unittest.TestCase):
             self.assertIn(old, build)
             self.assertTrue(workflow_lint.lint(build.replace(old, new, 1), build=True), new)
         # The image no longer waits for the publication: the smoke tests never need pkg2.
-        self.assertIn("    needs: sign\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only", build)
+        self.assertIn("    needs: sign\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && !inputs.optional_only", build)
         inputs = build.split("\npermissions:")[0]
         # The package repositories are published by every run, images and downloads only on request.
         self.assertEqual([], workflow_lint.input_defaults(build.splitlines()))
@@ -313,6 +313,29 @@ class SharedRunner(unittest.TestCase):
         self.assertEqual([7], [run["id"] for run in runs])
         self.assertEqual(101, len(runs[0]["jobs"]))
         self.assertBlocks(True, runs[0])
+
+    def test_the_runs_of_the_repository_with_priority_are_read_too(self):
+        asked = []
+
+        def fetch(path: str, repository: str | None = None) -> dict:
+            asked.append(repository)
+            if "/jobs?" in path:
+                return {"jobs": [job("build", "build-runner", "queued")]}
+            if "status=queued" in path:
+                return {"workflow_runs": [{"id": 5 if repository else 6, "path": ".github/workflows/stable.yml", "status": "queued"}]}
+            return {"workflow_runs": []}
+
+        priority = runner.LINE.data["runner"]["priority_repositories"]
+        self.assertEqual(["FreeSense-org/freesense-os-base"], priority)
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "FreeSense-org/freesense-builder"}):
+            runs = runner.read_all_runs(fetch)
+        self.assertEqual({5, 6}, {run["id"] for run in runs})
+        self.assertIn(priority[0], asked)
+        # The repository itself is not read twice.
+        asked.clear()
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": priority[0]}):
+            self.assertEqual({6}, {run["id"] for run in runner.read_all_runs(fetch)})
+        self.assertNotIn(priority[0], asked)
 
     def test_the_gate_fails_closed_and_keeps_the_window(self):
         night, day = datetime(2026, 12, 1, 21, tzinfo=timezone.utc), datetime(2026, 12, 1, 9, tzinfo=timezone.utc)

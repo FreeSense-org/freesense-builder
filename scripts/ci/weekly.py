@@ -24,8 +24,9 @@ import urllib.request
 
 import trust
 
-PUBLIC = "https://pkg2.freesense.org"
-COMPONENT = Path(__file__).resolve().parents[2]
+LINE = trust.LINE
+PUBLIC = LINE.data["r2"]["host_pkg"]
+COMPONENT = LINE.root
 
 
 def deps_digest(packages: dict) -> str:
@@ -37,7 +38,7 @@ def deps_digest(packages: dict) -> str:
 
 
 def fetch(key: str) -> bytes:
-    request = urllib.request.Request(f"{PUBLIC}/{key}", headers={"User-Agent": "freesense-v2-weekly", "Cache-Control": "no-cache"})
+    request = urllib.request.Request(f"{PUBLIC}/{key}", headers={"User-Agent": f"freesense-{LINE.prefix}-weekly", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return response.read(trust.MAX_JSON + 1)
 
@@ -45,9 +46,9 @@ def fetch(key: str) -> bytes:
 def released_digest(get=fetch, now: datetime | None = None) -> str | None:
     """The deps digest of the release the live test channel names; None when there is no usable release or digest."""
     try:
-        metadata = trust.verify_root(get("v2/trust/root.json"), get("v2/trust/root.json.sig"),
-                                     trust.load_public_pem(COMPONENT / "keys/freesense-2.0-root.pub"), now)
-        channel = trust.verify_channel(get("v2/channels/test.json"), get("v2/channels/test.json.sig"), metadata, "test", now)
+        root_key, channel_key = LINE.key("trust", "root.json"), LINE.key("channels", f"{LINE.build_channel}.json")
+        metadata = trust.verify_root(get(root_key), get(root_key + ".sig"), trust.load_public_pem(COMPONENT / LINE.data["signing"]["root_pub_path"]), now)
+        channel = trust.verify_channel(get(channel_key), get(channel_key + ".sig"), metadata, LINE.build_channel, now)
         manifest_key = channel["release"]["manifest"]
         manifest = get(manifest_key)
         trust.require(trust.sha256_hex(manifest) == channel["release"]["sha256"], "the manifest is not the one the channel names")
@@ -75,7 +76,7 @@ def compare(packages: dict, force: bool = False, get=fetch, now: datetime | None
 def find_run(runs: list, since: str) -> str | None:
     start = trust.moment(since)
     found = sorted((trust.moment(run["createdAt"]), run["databaseId"]) for run in runs
-                   if run.get("event") == "workflow_dispatch" and run.get("headBranch") == "2.0"
+                   if run.get("event") == "workflow_dispatch" and run.get("headBranch") == LINE.branch
                    and trust.moment(run["createdAt"]) >= start)
     return str(found[0][1]) if found else None
 

@@ -27,7 +27,9 @@ sys.path.insert(0, str(COMPONENT / "scripts/ci"))
 sys.dont_write_bytecode = True
 import trust  # noqa: E402
 
-PUBLIC = "https://pkg2.freesense.org"
+LINE = trust.LINE
+PUBLIC = LINE.data["r2"]["host_pkg"]
+SIGNING = LINE.data["signing"]
 
 
 def get(key: str, optional: bool = False) -> bytes | None:
@@ -43,34 +45,35 @@ def get(key: str, optional: bool = False) -> bytes | None:
 
 def propose(args, fetch=get, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc).replace(microsecond=0)
-    promote_public = trust.load_public_pem(COMPONENT / "keys/freesense-2.0-promote.pub")
-    trust.require(trust.public_of_pem_private(args.key) == promote_public, "that private key is not the one of keys/freesense-2.0-promote.pub")
-    metadata = trust.verify_root(fetch("v2/trust/root.json"), fetch("v2/trust/root.json.sig"), trust.load_public_pem(COMPONENT / "keys/freesense-2.0-root.pub"), now)
-    test = trust.verify_channel(fetch("v2/channels/test.json"), fetch("v2/channels/test.json.sig"), metadata, "test", now)
+    promote_public = trust.load_public_pem(COMPONENT / SIGNING["promote_pub_path"])
+    trust.require(trust.public_of_pem_private(args.key) == promote_public, f"that private key is not the one of {SIGNING['promote_pub_path']}")
+    root_key, test_key = LINE.key("trust", "root.json"), LINE.key("channels", f"{LINE.build_channel}.json")
+    metadata = trust.verify_root(fetch(root_key), fetch(root_key + ".sig"), trust.load_public_pem(COMPONENT / SIGNING["root_pub_path"]), now)
+    test = trust.verify_channel(fetch(test_key), fetch(test_key + ".sig"), metadata, LINE.build_channel, now)
     release = test["release"]
-    if args.release != "test":
+    if args.release != LINE.build_channel:
         manifest_bytes = fetch(trust.manifest_key(args.release))
         release = {"id": args.release, "manifest": trust.manifest_key(args.release), "sha256": trust.sha256_hex(manifest_bytes)}
         trust.verify_manifest(manifest_bytes, fetch(trust.manifest_key(args.release) + ".sig"), metadata)
-    current = fetch(f"v2/channels/{args.channel}.json", True)
+    current = fetch(LINE.key("channels", f"{args.channel}.json"), True)
     sequence = 0 if current is None else trust.check_channel(trust.parse(current), args.channel)["sequence"]
     document = trust.build_channel(args.channel, sequence + 1, now, release["id"], release["sha256"])
     data = trust.canonical(document)
     signature = trust.sign_with_pem(args.key, data)
     trust.require(trust.verify(promote_public, data, signature), "the signature does not verify")
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "devel.json").write_bytes(data)
-    (args.out / "devel.json.sig").write_bytes(trust.encode_signature(signature))
+    (args.out / f"{LINE.promote_channel}.json").write_bytes(data)
+    (args.out / f"{LINE.promote_channel}.json.sig").write_bytes(trust.encode_signature(signature))
     return document
 
 
 def show(directory: Path) -> None:
-    data = (directory / "devel.json").read_bytes()
-    document = trust.check_channel(trust.parse(data), "devel")
+    data = (directory / f"{LINE.promote_channel}.json").read_bytes()
+    document = trust.check_channel(trust.parse(data), LINE.promote_channel)
     print(f"channel {document['channel']} sequence {document['sequence']} release {document['release']['id']} expires {document['expires']}")
     print(f"sha256 of the exact bytes: {trust.sha256_hex(data)}")
     print("promote_document  = " + base64.b64encode(data).decode())
-    print("promote_signature = " + (directory / "devel.json.sig").read_text().strip())
+    print("promote_signature = " + (directory / f"{LINE.promote_channel}.json.sig").read_text().strip())
 
 
 def main() -> None:
@@ -78,8 +81,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     make = commands.add_parser("propose")
     make.add_argument("--key", type=Path, required=True)
-    make.add_argument("--release", default="test")
-    make.add_argument("--channel", default="devel", choices=("devel",))
+    make.add_argument("--release", default=LINE.build_channel)
+    make.add_argument("--channel", default=LINE.promote_channel, choices=(LINE.promote_channel,))
     make.add_argument("--out", type=Path, default=Path("promotion"))
     view = commands.add_parser("show")
     view.add_argument("directory", type=Path)

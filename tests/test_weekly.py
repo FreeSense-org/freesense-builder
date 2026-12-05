@@ -105,10 +105,10 @@ class CompareTests(unittest.TestCase):
             weekly.compare(packages(), get=self.get, now=NOW)
 
     def test_the_run_started_by_the_weekly_job_is_found(self):
-        runs = [{"databaseId": 7, "createdAt": "2026-12-06T21:00:00Z", "event": "workflow_dispatch", "headBranch": "2.0"},
-                {"databaseId": 9, "createdAt": "2026-12-06T22:01:30Z", "event": "workflow_dispatch", "headBranch": "2.0"},
-                {"databaseId": 8, "createdAt": "2026-12-06T22:00:50Z", "event": "schedule", "headBranch": "2.0"},
-                {"databaseId": 10, "createdAt": "2026-12-06T22:02:00Z", "event": "workflow_dispatch", "headBranch": "main"}]
+        runs = [{"databaseId": 7, "createdAt": "2026-12-06T21:00:00Z", "event": "workflow_dispatch", "headBranch": weekly.LINE.branch},
+                {"databaseId": 9, "createdAt": "2026-12-06T22:01:30Z", "event": "workflow_dispatch", "headBranch": weekly.LINE.branch},
+                {"databaseId": 8, "createdAt": "2026-12-06T22:00:50Z", "event": "schedule", "headBranch": weekly.LINE.branch},
+                {"databaseId": 10, "createdAt": "2026-12-06T22:02:00Z", "event": "workflow_dispatch", "headBranch": "feature"}]
         self.assertEqual("9", weekly.find_run(runs, "2026-12-06T22:00:00Z"))
         self.assertIsNone(weekly.find_run(runs[:1], "2026-12-06T22:00:00Z"))
 
@@ -151,10 +151,10 @@ class WeeklyWorkflowTests(unittest.TestCase):
         for old, new in (("  workflow_dispatch:\n    inputs:", "  schedule:\n    - cron: '0 22 * * 0'\n  workflow_dispatch:\n    inputs:"),
                          ("-f security=true", "-f security=false"),
                          ("gh workflow run v2-build.yml", "gh workflow run v2-promote.yml"),
-                         ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.changed == 'true'\n",
+                         ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.check.outputs.changed == 'true'\n",
                           "    if: needs.check.outputs.changed == 'true'\n"),
                          ("  contents: read\n  actions: write", "  contents: write\n  actions: write"),
-                         ("jobs:\n", "jobs:\n  other:\n    environment: publish-2.0\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"),
+                         ("jobs:\n", "jobs:\n  other:\n    environment: publish-${{ inputs.line }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"),
                          ("python3 -B repos/freesense-os-base/scripts/ci/weekly.py compare", "echo compare")):
             self.assertIn(old, text)
             self.assertTrue(workflow_lint.lint(text.replace(old, new, 1), weekly=True), new)

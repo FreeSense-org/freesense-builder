@@ -19,11 +19,16 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
-TRUST_SCHEMA = "freesense.v2-trust/v1"
-RELEASE_SCHEMA = "freesense.v2-release/v1"
-CHANNEL_SCHEMA = "freesense.v2-channel/v2"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "build"))
+import line  # noqa: E402
+
+LINE = line.active()
+TRUST_SCHEMA = LINE.schema("trust")
+RELEASE_SCHEMA = LINE.schema("release")
+CHANNEL_SCHEMA = LINE.schema("channel")
 ROLES = ("root", "signing", "promote")
 KEY_ROLES = ("signing", "promote")
 CHANNELS = ("test", "devel", "stable")
@@ -31,7 +36,7 @@ CHANNEL_VALIDITY = timedelta(days=30)
 SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 KEY_ID = re.compile(r"[0-9a-f]{16}")
-RELEASE_ID = re.compile(r"2\.[0-9]+\.[0-9]+-dev\.[0-9]{8}\.[0-9]+")
+RELEASE_ID = LINE.build_id_pattern
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 MAX_JSON = 1024 * 1024
 
@@ -325,7 +330,7 @@ def signer_of(root: dict, role_names: tuple[str, ...], data: bytes, signature: b
 
 # --- release manifest and channel --------------------------------------------------------------------------------
 
-LAYERS = ("base", "system", "optional")
+LAYERS = (*LINE.layer_names, "optional")
 
 
 def check_manifest(document: dict) -> None:
@@ -335,7 +340,7 @@ def check_manifest(document: dict) -> None:
     for layer in LAYERS:
         found = document.get(layer)
         require(isinstance(found, dict) and HEX64.fullmatch(str(found.get("digest")))
-                and found.get("url") == f"https://pkg2.freesense.org/v2/{layer}/{found['digest']}/amd64/",
+                and found.get("url") == f"{LINE.public_url}/{layer}/{found['digest']}/{LINE.arch}/",
                 f"the {layer} entry of the manifest is not valid")
     for name in ("reboot_required", "security"):
         require(type(document.get(name)) is bool, f"the manifest has no boolean {name}")
@@ -344,7 +349,7 @@ def check_manifest(document: dict) -> None:
 
 def manifest_key(release_id: str) -> str:
     require(RELEASE_ID.fullmatch(release_id), "invalid release id")
-    return f"v2/releases/{release_id}.json"
+    return LINE.key("releases", f"{release_id}.json")
 
 
 def verify_manifest(data: bytes, signature: bytes | str, root: dict, binary: str = "openssl") -> dict:

@@ -37,12 +37,13 @@ import urllib.request
 import trust
 import weekly
 
-PUBLIC = "https://pkg2.freesense.org"
-COMPONENT = Path(__file__).resolve().parents[2]
-PUBLIC_KEY = COMPONENT / "keys/freesense-2.0-pkg.pub"
-SIGNING_ENV = "FREESENSE_2_PKG_SIGNING_KEY_B64"
-LAYER_REPOSITORIES = {"base": "FreeSense-base", "system": "FreeSense-system"}
-DEFAULT_MINIMUM_UPDATER = "2.0.0"
+LINE = trust.LINE
+PUBLIC = LINE.data["r2"]["host_pkg"]
+COMPONENT = LINE.root
+PUBLIC_KEY = LINE.path("pub_key_path")
+SIGNING_ENV = LINE.data["signing"]["key_secret"]
+LAYER_REPOSITORIES = {layer.name: layer.repository for layer in LINE.layers}
+DEFAULT_MINIMUM_UPDATER = LINE.data["build_id"]["minimum_updater"]
 
 
 def sha256_file(path: Path) -> str:
@@ -66,13 +67,13 @@ def record_layer(layer: str, repository: Path, output: Path) -> dict:
 
 
 def layer_url(layer: str, digest: str) -> str:
-    return f"{PUBLIC}/v2/{layer}/{digest}/amd64/"
+    return f"{LINE.public_url}/{layer}/{digest}/{LINE.arch}/"
 
 
 def public_sequence(channel: str, fetch=None) -> int:
     """The sequence of the live channel file through the edge; 0 when there is none or it is not of the new schema."""
-    request = urllib.request.Request(f"{PUBLIC}/v2/channels/{channel}.json",
-                                     headers={"User-Agent": "freesense-v2-publish", "Cache-Control": "no-cache"})
+    request = urllib.request.Request(f"{PUBLIC}/{LINE.key('channels', channel + '.json')}",
+                                     headers={"User-Agent": LINE.user_agent, "Cache-Control": "no-cache"})
     try:
         with (fetch or urllib.request.urlopen)(request, timeout=60) as response:
             document = trust.parse(response.read(trust.MAX_JSON + 1), "the live channel file")
@@ -92,7 +93,7 @@ def manifest(unsigned: dict, build_id: str, digests: dict, security: bool | None
     document = dict(unsigned)
     document.update({"schema": trust.RELEASE_SCHEMA, "id": build_id})
     document.setdefault("created", trust.stamp(now))
-    document.setdefault("train", "2.0")
+    document.setdefault("train", LINE.train)
     document.setdefault("minimum_updater", DEFAULT_MINIMUM_UPDATER)
     # An unknown reboot need is a reboot.
     document.setdefault("reboot_required", True)
@@ -116,9 +117,11 @@ def previous_release(output: Path, get=weekly.fetch, now: datetime | None = None
     """Write the manifest the live test channel names to `output`, after every signature check. False when there is none.
     build/record_release.py compares with it to decide reboot_required."""
     try:
-        metadata = trust.verify_root((COMPONENT / "trust/root.json").read_bytes(), (COMPONENT / "trust/root.json.sig").read_bytes(),
-                                     trust.load_public_pem(COMPONENT / "keys/freesense-2.0-root.pub"), now)
-        channel = trust.verify_channel(get("v2/channels/test.json"), get("v2/channels/test.json.sig"), metadata, "test", now)
+        metadata = trust.verify_root((COMPONENT / LINE.data["signing"]["root_json_path"]).read_bytes(),
+                                     (COMPONENT / LINE.data["signing"]["root_json_path"]).with_name("root.json.sig").read_bytes(),
+                                     trust.load_public_pem(COMPONENT / LINE.data["signing"]["root_pub_path"]), now)
+        channel_file = LINE.key("channels", f"{LINE.build_channel}.json")
+        channel = trust.verify_channel(get(channel_file), get(channel_file + ".sig"), metadata, LINE.build_channel, now)
         key = channel["release"]["manifest"]
         data = get(key)
         trust.require(trust.sha256_hex(data) == channel["release"]["sha256"], "the previous manifest is not the one the channel names")
@@ -140,17 +143,17 @@ def release(arguments, environment: dict, now: datetime | None = None, sequence=
     text = (base64.b64encode(Path(arguments.key_file).read_bytes()).decode() if getattr(arguments, "key_file", None)
             else environment.get(SIGNING_ENV, ""))
     key = trust.load_signing_key(text, PUBLIC_KEY)
-    digests = {"base": sha256_file(arguments.base_tar), "system": sha256_file(arguments.system_tar), "optional": arguments.optional_digest}
+    digests = {name: sha256_file(getattr(arguments, f"{name}_tar")) for name in LINE.layer_names} | {"optional": arguments.optional_digest}
     trust.require(all(trust.HEX64.fullmatch(value) for value in digests.values()), "invalid layer digest")
     unsigned = trust.parse(Path(arguments.manifest_unsigned).read_bytes(), "the unsigned manifest")
     security = None if arguments.security is None else arguments.security == "true"
     deps = weekly.deps_digest(json.loads(Path(arguments.packages_json).read_text(encoding="utf-8"))) if arguments.packages_json else None
     document = manifest(unsigned, arguments.build_id, digests, security, now, deps)
     body = trust.canonical(document)
-    channel = trust.build_channel("test", sequence("test") + 1, now, document["id"], trust.sha256_hex(body))
+    channel = trust.build_channel(LINE.build_channel, sequence(LINE.build_channel) + 1, now, document["id"], trust.sha256_hex(body))
     output = Path(arguments.output)
     output.mkdir(parents=True, exist_ok=True)
-    for name, data in (("release.json", body), ("test.json", trust.canonical(channel))):
+    for name, data in (("release.json", body), (f"{LINE.build_channel}.json", trust.canonical(channel))):
         (output / name).write_bytes(data)
         (output / f"{name}.sig").write_bytes(trust.encode_signature(key.sign(data)))
     return channel
@@ -169,12 +172,12 @@ def main() -> None:
     rel.add_argument("--build-id", required=True)
     rel.add_argument("--manifest-unsigned", type=Path, required=True)
     rel.add_argument("--output", type=Path, required=True)
-    rel.add_argument("--base-tar", type=Path, required=True)
-    rel.add_argument("--system-tar", type=Path, required=True)
+    for name in LINE.layer_names:
+        rel.add_argument(f"--{name}-tar", type=Path, required=True)
     rel.add_argument("--optional-digest", required=True)
     rel.add_argument("--security", choices=("true", "false"))
     rel.add_argument("--packages-json", type=Path, help="out/packages.json of build check: its digest goes into sources.deps_digest")
-    rel.add_argument("--key-file", type=Path, help="the decoded pkg signing key file (default: the environment FREESENSE_2_PKG_SIGNING_KEY_B64)")
+    rel.add_argument("--key-file", type=Path, help="the decoded pkg signing key file (default: the environment named by signing.key_secret of the line)")
     args = parser.parse_args()
     if args.command == "record-layer":
         for name, value in record_layer(args.layer, args.repository, args.output).items():

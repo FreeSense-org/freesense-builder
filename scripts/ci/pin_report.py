@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Report how far the pins in build/lock.json are behind. It changes nothing: a pin moves only by a reviewed commit.
+"""Report how far the pins in lines/<line>/lock.json are behind. It changes nothing: a pin moves only by a reviewed commit.
 
-usage: pin_report.py build/lock.json
+usage: pin_report.py [lock.json]    (default: the lock of the active line, --line or FREESENSE_LINE)
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
@@ -11,6 +11,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "build"))
+import line  # noqa: E402
 
 
 def remote_head(url: str) -> str:
@@ -53,4 +56,5 @@ def report(lock: dict, head=remote_head, available=reachable) -> list[str]:
 
 
 if __name__ == "__main__":
-    print("## Pins", *report(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))), sep="\n")
+    active = line.active()
+    print("## Pins", *report(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")) if len(sys.argv) > 1 else active.lock()), sep=chr(10))

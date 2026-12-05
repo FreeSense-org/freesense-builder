@@ -25,17 +25,17 @@ sys.path.insert(0, str(COMPONENT / "scripts/ci"))
 sys.dont_write_bytecode = True
 import trust  # noqa: E402
 
-KEYS = COMPONENT / "keys"
+SIGNING = trust.LINE.data["signing"]
 
 
 def create(args) -> None:
-    root_public = trust.load_public_pem(KEYS / "freesense-2.0-root.pub")
+    root_public = trust.load_public_pem(COMPONENT / SIGNING["root_pub_path"])
     trust.require(trust.public_of_pem_private(args.root_key) == root_public,
-                  "that private key is not the one of keys/freesense-2.0-root.pub")
+                  f"that private key is not the one of {SIGNING['root_pub_path']}")
     expires = datetime.strptime(args.expires, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     trust.require(expires > datetime.now(timezone.utc), "the expiry is in the past")
-    keys = [trust.key_entry("signing", trust.pkg_public_raw((KEYS / "freesense-2.0-pkg.pub").read_bytes())),
-            trust.key_entry("promote", trust.load_public_pem(KEYS / "freesense-2.0-promote.pub"))]
+    keys = [trust.key_entry("signing", trust.pkg_public_raw((COMPONENT / SIGNING["pub_key_path"]).read_bytes())),
+            trust.key_entry("promote", trust.load_public_pem(COMPONENT / SIGNING["promote_pub_path"]))]
     keys += [trust.key_entry("signing", trust.pkg_public_raw(Path(path).read_bytes()), "retired") for path in args.retire_signing]
     document = trust.build_root(args.version, expires, keys, args.revoke)
     data = trust.canonical(document)
@@ -63,10 +63,10 @@ def main() -> None:
     make.add_argument("--expires", required=True)
     make.add_argument("--revoke", action="append", default=[])
     make.add_argument("--retire-signing", action="append", default=[])
-    make.add_argument("--out", type=Path, default=COMPONENT / "trust")
+    make.add_argument("--out", type=Path, default=(COMPONENT / SIGNING["root_json_path"]).parent)
     verify = commands.add_parser("verify")
-    verify.add_argument("--root", type=Path, default=COMPONENT / "trust/root.json")
-    verify.add_argument("--public", type=Path, default=KEYS / "freesense-2.0-root.pub")
+    verify.add_argument("--root", type=Path, default=COMPONENT / SIGNING["root_json_path"])
+    verify.add_argument("--public", type=Path, default=COMPONENT / SIGNING["root_pub_path"])
     args = parser.parse_args()
     try:
         create(args) if args.command == "create" else check(args)

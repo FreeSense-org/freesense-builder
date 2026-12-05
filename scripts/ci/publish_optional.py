@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a signed 2.0 Optional repository to its immutable pkg2 fingerprint URL."""
+"""Publish a signed Optional repository of the active line to its immutable pkg2 fingerprint URL."""
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
@@ -20,18 +20,19 @@ import urllib.request
 
 import publish
 
-PUBLIC_KEY = Path(__file__).resolve().parents[2] / "keys/freesense-2.0-pkg.pub"
+LINE = publish.LINE
+PUBLIC_KEY = LINE.path("pub_key_path")
 TEST_KEY_SHA256 = "dc60fc4b846d2b20ec13e1ca7af065c3714f5bf39e781fecdd5ee1fa8c8d284f"
-PUBLIC = "https://pkg2.freesense.org"
-ROOT = "v2/optional"
+PUBLIC = LINE.data["r2"]["host_pkg"]
+ROOT = LINE.optional_root
 CATALOGUES = {f"{name}.{ext}" for name in ("data", "packagesite", "filesite", "meta")
               for ext in ("pkg", "txz", "tzst")} | {"meta", "meta.conf"}
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+,~-]*\.pkg")
 
 
 class OptionalSession(publish.Session):
-    role = "v2-optional-writer"
-    bucket = "freesense-pkg2"
+    role = LINE.role("optional")
+    bucket = LINE.data["r2"]["bucket_pkg"]
 
 
 def require_release_key(pin: str, public_key: Path) -> None:
@@ -61,7 +62,7 @@ def members(archive: Path, staging: Path, label: str = "Optional") -> dict[str, 
 
 
 def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, staging: Path,
-             repository: str = "FreeSense-optional", schema: str = "freesense.v2-optional/v1", label: str = "Optional") -> list:
+             repository: str = LINE.optional.repository, schema: str = LINE.optional.schema, label: str = "Optional") -> list:
     publish.require(all(publish.HEX.fullmatch(d) for d in (archive_hash, record_hash)), "invalid signing job checksum")
     publish.require(publish.sha256(archive) == archive_hash and publish.sha256(record) == record_hash,
                     f"the {label} handoff differs from the signing job checksums")
@@ -89,7 +90,7 @@ def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, s
         objects.append((name, path, digest))
     # Receipt describes this exact repository; a later build with identical signed bytes gets the same receipt.
     receipt = staging / "complete.json"
-    receipt.write_text(json.dumps({"schema": schema, "architecture": "amd64", "fingerprint": archive_hash,
+    receipt.write_text(json.dumps({"schema": schema, "architecture": LINE.arch, "fingerprint": archive_hash,
                                    "files": [{"path": name, "size": path.stat().st_size, "sha256": digest}
                                              for name, path, digest in objects]}, indent=1) + "\n", encoding="utf-8", newline="\n")
     return [*objects, ("complete.json", receipt, publish.sha256(receipt))]
@@ -99,7 +100,7 @@ def verify_public(key: str, path: Path, digest: str) -> None:
     url = PUBLIC + "/" + urllib.parse.quote(key, safe="/")
     opener = urllib.request.build_opener(publish.NoRedirect)
     # The edge refuses the default Python user agent with 403.
-    request = urllib.request.Request(url, headers={"User-Agent": "freesense-v2-publish"})
+    request = urllib.request.Request(url, headers={"User-Agent": LINE.user_agent})
     for attempt in range(1, publish.ATTEMPTS + 1):
         try:
             with opener.open(request, timeout=60) as response:
@@ -124,7 +125,7 @@ def verify_public(key: str, path: Path, digest: str) -> None:
 def upload(objects: list, fingerprint: str, session: publish.Session, run=publish.aws, verify=verify_public,
            root: str = ROOT) -> str:
     publish.require(publish.HEX.fullmatch(fingerprint), "invalid repository fingerprint")
-    prefix = f"{root}/{fingerprint}/amd64"
+    prefix = f"{root}/{fingerprint}/{LINE.arch}"
     for name, path, digest in objects:
         key = publish.put_immutable(f"{prefix}/{name}", path, digest, session, run)
         verify(key, path, digest)
@@ -138,7 +139,7 @@ def main() -> None:
     parser.add_argument("--repository-sha256", required=True)
     parser.add_argument("--record-sha256", required=True)
     args = parser.parse_args()
-    publish.require(publish.BUILD_ID.fullmatch(args.build_id), "invalid 2.0 build ID")
+    publish.require(publish.BUILD_ID.fullmatch(args.build_id), f"invalid {LINE.name} build ID")
     require_release_key(os.environ.get("OPTIONAL_RELEASE_KEY_SHA256", ""), PUBLIC_KEY)
     with tempfile.TemporaryDirectory(prefix="freesense-optional-publish.") as staging:
         objects = snapshot(args.artifact / "optional-repository.tar", args.artifact / "optional.json",

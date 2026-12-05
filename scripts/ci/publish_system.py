@@ -44,21 +44,22 @@ import publish
 import publish_optional as shared
 import trust
 
-COMPONENT = Path(__file__).resolve().parents[2]
-ROOT_PUBLIC = COMPONENT / "keys/freesense-2.0-root.pub"
+LINE = publish.LINE
+COMPONENT = LINE.root
+ROOT_PUBLIC = LINE.path("root_pub_path")
 SIGNING_PUBLIC = shared.PUBLIC_KEY
-PROMOTE_PUBLIC = COMPONENT / "keys/freesense-2.0-promote.pub"
-TRUST_ROOT = COMPONENT / "trust/root.json"
-TRUST_ROOT_KEY = "v2/trust/root.json"
-LAYERS = {"base": ("v2/base", "freesense.v2-base/v1", "FreeSense-base"),
-          "system": ("v2/system", "freesense.v2-system/v1", "FreeSense-system")}
+PROMOTE_PUBLIC = LINE.path("promote_pub_path")
+TRUST_ROOT = LINE.path("root_json_path")
+TRUST_ROOT_KEY = LINE.key("trust", "root.json")
+LAYERS = {layer.name: (LINE.layer_root(layer.name), layer.schema, layer.repository) for layer in LINE.layers}
 OPTIONAL_ROOT = shared.ROOT
 RECEIPTS = {name: (root, schema) for name, (root, schema, _) in LAYERS.items()}
-RECEIPTS["optional"] = (OPTIONAL_ROOT, "freesense.v2-optional/v1")
-CHANNELS = ("test", "devel")
-BUILD_CHANNEL = "test"
+RECEIPTS["optional"] = (OPTIONAL_ROOT, LINE.optional.schema)
+CHANNELS = LINE.channels
+BUILD_CHANNEL = LINE.build_channel
+PROMOTE_CHANNEL = LINE.promote_channel
 # The one earlier channel format a build may replace: build 35 wrote it and no device ever read it.
-OLD_CHANNEL_SCHEMA = "freesense.v2-channel/v1"
+OLD_CHANNEL_SCHEMA = LINE.schema("old_channel")
 # The channel files and root.json are read by devices on every check; the edge must revalidate them.
 CHANNEL_CACHE = "no-cache"
 MAX_CHANNEL = 65536
@@ -67,17 +68,17 @@ PROPOSAL_MAX_AGE = timedelta(hours=24)
 
 def channel_key(channel: str) -> str:
     publish.require(channel in CHANNELS, f"unknown channel {channel!r}")
-    return f"v2/channels/{channel}.json"
+    return LINE.key("channels", f"{channel}.json")
 
 
 class SystemSession(publish.Session):
-    role = "v2-system-writer"
-    bucket = "freesense-pkg2"
+    role = LINE.role("system")
+    bucket = LINE.data["r2"]["bucket_pkg"]
 
 
 class PromoteSession(publish.Session):
-    role = "v2-promote-writer"
-    bucket = "freesense-pkg2"
+    role = LINE.role("promote")
+    bucket = LINE.data["r2"]["bucket_pkg"]
 
 
 def public_url(key: str) -> str:
@@ -87,7 +88,7 @@ def public_url(key: str) -> str:
 def public_bytes(key: str, limit: int = MAX_CHANNEL, fetch=None) -> bytes:
     """A small public object through pkg2, with the publisher's user agent (the edge refuses the default one)."""
     opener = urllib.request.build_opener(publish.NoRedirect)
-    request = urllib.request.Request(public_url(key), headers={"User-Agent": "freesense-v2-publish", "Cache-Control": "no-cache"})
+    request = urllib.request.Request(public_url(key), headers={"User-Agent": LINE.user_agent, "Cache-Control": "no-cache"})
     for attempt in range(1, publish.ATTEMPTS + 1):
         try:
             with (fetch or opener.open)(request, timeout=60) as response:
@@ -118,9 +119,9 @@ def verify_receipt(kind: str, digest: str, fetch=public_bytes) -> None:
     """The repository named by a digest is complete on pkg2: its receipt is live and names exactly that digest."""
     root, schema = RECEIPTS[kind]
     publish.require(publish.HEX.fullmatch(digest), f"invalid {kind} digest")
-    receipt = json.loads(fetch(f"{root}/{digest}/amd64/complete.json", 4 * 1024 * 1024))
+    receipt = json.loads(fetch(f"{root}/{digest}/{LINE.arch}/complete.json", 4 * 1024 * 1024))
     publish.require(receipt.get("schema") == schema and receipt.get("fingerprint") == digest
-                    and receipt.get("architecture") == "amd64" and receipt.get("files"),
+                    and receipt.get("architecture") == LINE.arch and receipt.get("files"),
                     f"the {kind} receipt on pkg2 is not that of {digest}")
 
 
@@ -224,8 +225,8 @@ def signed_release(artifact: Path, build_id: str, digests: dict, now: datetime) 
     metadata = repository_trust(now)
     manifest = (artifact / "release.json").read_bytes()
     manifest_signature = (artifact / "release.json.sig").read_bytes()
-    channel = (artifact / "test.json").read_bytes()
-    channel_signature = (artifact / "test.json.sig").read_bytes()
+    channel = (artifact / f"{BUILD_CHANNEL}.json").read_bytes()
+    channel_signature = (artifact / f"{BUILD_CHANNEL}.json.sig").read_bytes()
     document = trust.verify_manifest(manifest, manifest_signature, metadata)
     publish.require(document["id"] == build_id, "the manifest is of another build")
     for layer, digest in digests.items():
@@ -260,11 +261,11 @@ def update_test_channel(entry: dict, channel: bytes, signature: bytes, session: 
 
 def publish_build(args, session: publish.Session, now: datetime, run=publish.aws, public=public_bytes, verify=shared.verify_public,
                   say=print) -> dict:
-    digests = {"base": args.base_repository_sha256, "system": args.system_repository_sha256, "optional": args.optional_digest}
+    digests = {name: getattr(args, f"{name}_repository_sha256") for name in LAYERS} | {"optional": args.optional_digest}
     publish.require(all(publish.HEX.fullmatch(value or "") for value in digests.values()), "every layer needs its digest")
     manifest, manifest_signature, channel, channel_signature, entry = signed_release(args.artifact, args.build_id, digests, now)
-    for layer, checksums in (("base", (args.base_repository_sha256, args.base_record_sha256)),
-                             ("system", (args.system_repository_sha256, args.system_record_sha256))):
+    for layer, checksums in ((name, (getattr(args, f"{name}_repository_sha256"), getattr(args, f"{name}_record_sha256")))
+                             for name in LAYERS):
         with tempfile.TemporaryDirectory(prefix="freesense-layer-publish.") as staging:
             objects = snapshot(layer, args.artifact / f"{layer}-repository.tar", args.artifact / f"{layer}.json", *checksums, Path(staging))
             shared.upload(objects, checksums[0], session, run, verify, root=LAYERS[layer][0])
@@ -284,7 +285,7 @@ def promotion_document(document_b64: str, signature_b64: str, metadata: dict, no
         data = base64.b64decode(document_b64.strip(), validate=True)
     except ValueError:
         raise trust.TrustError("the proposed channel file is not base64") from None
-    entry = trust.verify_channel(data, signature_b64, metadata, "devel", now)
+    entry = trust.verify_channel(data, signature_b64, metadata, PROMOTE_CHANNEL, now)
     publish.require(trust.moment(entry["updated"]) <= now + timedelta(minutes=5) and now - trust.moment(entry["updated"]) <= PROPOSAL_MAX_AGE,
                     "the proposal is older than 24 hours or from the future: sign a new one")
     return data, entry
@@ -301,7 +302,7 @@ def promote(session: publish.Session, document_b64: str, signature_b64: str, rol
         metadata = live if live["version"] > metadata["version"] and trust.moment(live["expires"]) > moment else metadata
     data, entry = promotion_document(document_b64, signature_b64, metadata, moment)
     signature = trust.decode_signature(signature_b64)
-    test = trust.verify_channel(public(channel_key("test")), public(channel_key("test") + ".sig"), metadata, "test", moment)
+    test = trust.verify_channel(public(channel_key(BUILD_CHANNEL)), public(channel_key(BUILD_CHANNEL) + ".sig"), metadata, BUILD_CHANNEL, moment)
     release = entry["release"]
     if not rollback:
         publish.require(release == test["release"], "the proposal is not the release of the test channel (a rollback needs PROMOTE_ROLLBACK=true)")
@@ -311,18 +312,18 @@ def promote(session: publish.Session, document_b64: str, signature_b64: str, rol
     publish.require(trust.sha256_hex(manifest) == release["sha256"], "the manifest on pkg2 is not the one the proposal names")
     document = trust.verify_manifest(manifest, public(release["manifest"] + ".sig"), metadata)
     publish.require(document["id"] == release["id"], "the manifest is of another release")
-    for layer in ("base", "system", "optional"):
+    for layer in (*LAYERS, "optional"):
         verify_receipt(layer, document[layer]["digest"], public)
-    stored, etag = read_stored(channel_key("devel"), session, run)
+    stored, etag = read_stored(channel_key(PROMOTE_CHANNEL), session, run)
     previous = 0
     if stored is not None:
-        current = trust.check_channel(trust.parse(stored, "the stored devel channel"), "devel")
+        current = trust.check_channel(trust.parse(stored, f"the stored {PROMOTE_CHANNEL} channel"), PROMOTE_CHANNEL)
         previous = current["sequence"]
     publish.require(entry["sequence"] == previous + 1, f"the proposal has sequence {entry['sequence']}, the stored one is {previous}: sign a new proposal")
-    replace_object(channel_key("devel"), data, etag, session, run, public)
-    _, sig_etag = read_stored(channel_key("devel") + ".sig", session, run)
-    replace_object(channel_key("devel") + ".sig", trust.encode_signature(signature), sig_etag, session, run, public)
-    say(f"channel moved: {channel_key('devel')} (sequence {entry['sequence']}, release {release['id']})")
+    replace_object(channel_key(PROMOTE_CHANNEL), data, etag, session, run, public)
+    _, sig_etag = read_stored(channel_key(PROMOTE_CHANNEL) + ".sig", session, run)
+    replace_object(channel_key(PROMOTE_CHANNEL) + ".sig", trust.encode_signature(signature), sig_etag, session, run, public)
+    say(f"channel moved: {channel_key(PROMOTE_CHANNEL)} (sequence {entry['sequence']}, release {release['id']})")
     return entry
 
 
@@ -341,8 +342,8 @@ def main() -> None:
     args = parser.parse_args()
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if args.promote:
-        publish.require(not (args.build_id or args.artifact or args.optional_digest or args.base_repository_sha256
-                             or args.system_repository_sha256), "--promote takes no build or repository options")
+        publish.require(not (args.build_id or args.artifact or args.optional_digest
+                             or any(getattr(args, f"{name}_repository_sha256") for name in LAYERS)), "--promote takes no build or repository options")
         shared.require_release_key(os.environ.get("OPTIONAL_RELEASE_KEY_SHA256", ""), shared.PUBLIC_KEY)
         rollback = os.environ.get("PROMOTE_ROLLBACK", "false")
         publish.require(rollback in ("true", "false"), "rollback is true or false")
@@ -351,17 +352,17 @@ def main() -> None:
         if summary:
             with open(summary, "a", encoding="utf-8") as stream:
                 stream.write(f"## Promoted to devel\n\n- release: {entry['release']['id']}\n- sequence: {entry['sequence']}\n"
-                             f"- expires: {entry['expires']}\n- evidence: {args.evidence}\n- channel: {public_url(channel_key('devel'))}\n")
+                             f"- expires: {entry['expires']}\n- evidence: {args.evidence}\n- channel: {public_url(channel_key(PROMOTE_CHANNEL))}\n")
         return
-    publish.require(args.build_id and publish.BUILD_ID.fullmatch(args.build_id), "invalid 2.0 build ID")
-    publish.require(args.artifact and all((args.base_repository_sha256, args.base_record_sha256, args.system_repository_sha256,
-                                           args.system_record_sha256, args.optional_digest)),
+    publish.require(args.build_id and publish.BUILD_ID.fullmatch(args.build_id), f"invalid {LINE.name} build ID")
+    publish.require(args.artifact and args.optional_digest and all(getattr(args, f"{name}_{kind}_sha256") for name in LAYERS
+                                                                    for kind in ("repository", "record")),
                     "a release needs --artifact, both layers' checksums and --optional-digest")
     shared.require_release_key(os.environ.get("OPTIONAL_RELEASE_KEY_SHA256", ""), shared.PUBLIC_KEY)
     digests = publish_build(args, SystemSession(dict(os.environ)), datetime.now(timezone.utc))
     if summary:
         with open(summary, "a", encoding="utf-8") as stream:
-            stream.write(f"## Published for {args.build_id}\n\n" + "".join(f"- {name}: {shared.PUBLIC}/v2/{name}/{value}/amd64/\n"
+            stream.write(f"## Published for {args.build_id}\n\n" + "".join(f"- {name}: {shared.PUBLIC}/{LINE.key(name)}/{value}/{LINE.arch}/\n"
                                                                             for name, value in digests.items())
                          + f"- manifest: {public_url(trust.manifest_key(args.build_id))}\n- channel: {public_url(channel_key(BUILD_CHANNEL))}\n")
 

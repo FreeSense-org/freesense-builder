@@ -1,7 +1,7 @@
 name: "2.0 weekly start"
 
 # STUB FOR main: copy to .github/workflows/v2-weekly.yml on the default branch (a `schedule` runs only there). It only
-# starts the real workflow on the 2.0 branch, and only when the repository variable V2_WEEKLY_ENABLED is 'true'.
+# starts the real workflow on the main branch, and only when the repository variable V2_WEEKLY_ENABLED is 'true'.
 # Not active in this repository: it lives under scripts/ci/stubs/ and is not a workflow here.
 on:
   schedule:
@@ -22,4 +22,4 @@ jobs:
       - name: Start the 2.0 weekly release check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run v2-weekly.yml --repo "${GITHUB_REPOSITORY}" --ref 2.0
+        run: gh workflow run v2-weekly.yml --repo "${GITHUB_REPOSITORY}" --ref main

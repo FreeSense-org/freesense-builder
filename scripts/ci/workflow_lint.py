@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""The rules every FreeSense 2.0 workflow follows: build only, nothing published, GitHub-hosted runners.
+"""The rules every FreeSense builder workflow follows: build only, nothing published, GitHub-hosted runners.
+
+Names, branch, environments and the signing secret come from lines/<line>/line.json (build/line.py); the text below says
+"2.0" where the shipped line is meant. Every workflow with a dispatch or call trigger has a `line` input that names a line
+of this repository, and a top-level env FREESENSE_LINE.
 
 The devel channel is moved only by v2-promote.yml (a manual dispatch with the owner's detached signature and soak evidence;
 broker role v2-promote-writer); v2-weekly.yml (dispatch only; the schedule is a stub on main) may write `actions` and
@@ -31,6 +35,18 @@ from pathlib import Path
 import re
 import sys
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "build"))
+import line as release_line  # noqa: E402
+
+# Every line of this repository. The workflows are shared, so what they name must be the same for all of them.
+LINES = [release_line.load(name, ROOT) for name in release_line.names(ROOT)]
+FIRST = LINES[0].data
+BRANCH = FIRST["branch"]
+PREFIX = FIRST["workflows"]["prefix"]
+KEY_SECRET = FIRST["signing"]["key_secret"]
+REF = f"github.ref == 'refs/heads/{BRANCH}'"
+
 FORBIDDEN = (
     (r"\bsecrets\s*[.:\[]", "no secrets"),
     (r"\bid-token\b", "no OIDC token"),
@@ -46,34 +62,37 @@ FORBIDDEN = (
 # Writes a 2.0 workflow may ask for. security-events uploads scan results to this repository.
 WRITABLE = {"security-events"}
 # The one exception: the job that signs the 2.0 test package repository (scripts/ci/signing.md).
-SIGNING_WORKFLOW = "v2-build.yml"
+SIGNING_WORKFLOW = f"{PREFIX}build.yml"
 SIGNING_JOB = "sign"
-SIGNING_ENVIRONMENT = re.compile(r"^    environment: signing-2\.0\s*$")
-SIGNING_SECRET = re.compile(r"^          [A-Z0-9_]+: \$\{\{ secrets\.FREESENSE_2_PKG_SIGNING_KEY_B64 \}\}\s*$")
-SIGNING_CONDITION = "    if: github.ref == 'refs/heads/2.0' && github.event_name == 'workflow_dispatch'"
+SIGNING_ENVIRONMENT = re.compile(r"^    environment: signing-\$\{\{ inputs\.line \}\}\s*$")
+SIGNING_SECRET = re.compile(rf"^          [A-Z0-9_]+: \$\{{\{{ secrets\.{KEY_SECRET} \}}\}}\s*$")
+SIGNING_CONDITION = f"    if: {REF} && github.event_name == 'workflow_dispatch'"
 SIGNING_ACTIONS = ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@")
 # The only jobs that may use the self-hosted runner.
 RUNNER_JOBS = ("base", "packages", "image", "cloud")
 RUNNER_LABELS = "    runs-on: [self-hosted, build-runner]"
-RUNNER_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
+RUNNER_CONDITION = f"    if: github.event_name == 'workflow_dispatch' && {REF}"
 RUNNER_ONLY_TRIGGER = ["workflow_dispatch"]
 # An image by its name, or a whole folder of the build that holds images.
 IMAGES = re.compile(r"\.(iso|img|raw|qcow2|vmdk|pkg)\b|work/out/(cloud|iso)(/\*+)?\s*$", re.IGNORECASE | re.MULTILINE)
 # The publication exception.
-PUBLISH_WORKFLOW = "v2-publish.yml"
-OPTIONAL_PUBLISH_WORKFLOW = "v2-publish-optional.yml"
-SYSTEM_PUBLISH_WORKFLOW = "v2-publish-system.yml"
-PROMOTE_WORKFLOW = "v2-promote.yml"
-WEEKLY_WORKFLOW = "v2-weekly.yml"
-PIN_WORKFLOW = "v2-pin.yml"
+PUBLISH_WORKFLOW = f"{PREFIX}publish.yml"
+OPTIONAL_PUBLISH_WORKFLOW = f"{PREFIX}publish-optional.yml"
+SYSTEM_PUBLISH_WORKFLOW = f"{PREFIX}publish-system.yml"
+PROMOTE_WORKFLOW = f"{PREFIX}promote.yml"
+WEEKLY_WORKFLOW = f"{PREFIX}weekly.yml"
+PIN_WORKFLOW = f"{PREFIX}pin.yml"
+BUILD_WORKFLOW = SIGNING_WORKFLOW
 PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
 # Only v2-promote.yml may move the devel channel: no other workflow names it, the promote mode or its broker role.
-DEVEL_ONLY = re.compile(r"--promote\b|--channel\b|v2-promote-writer|channels/devel|v2-promote\.yml", re.IGNORECASE)
+DEVEL_ONLY = re.compile("|".join([r"--promote\b", r"--channel\b", *(re.escape(role) for role in sorted({l.role("promote") for l in LINES})),
+                                  *(f"channels/{re.escape(channel)}" for channel in sorted({l.promote_channel for l in LINES})),
+                                  re.escape(PROMOTE_WORKFLOW)]), re.IGNORECASE)
 PUBLISH_JOB = "publish"
-PUBLISH_ENVIRONMENT = "    environment: publish-2.0"
+PUBLISH_ENVIRONMENT = "    environment: publish-${{ inputs.line }}"
 PUBLISH_TOKEN = "      id-token: write"
 PUBLISH_ACTIONS = ("actions/checkout@", "actions/download-artifact@")
-PUBLISH_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
+PUBLISH_CONDITION = f"    if: github.event_name == 'workflow_dispatch' && {REF}"
 def passed(job: str) -> str:
     return f"(needs.{job}.result == 'success' || needs.{job}.result == 'skipped')"
 
@@ -86,7 +105,7 @@ CALL_CONDITION = (PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly && 
 EVERY_JOB = ("gate-base", "base", "gate-packages", "packages", "gate-image", "image", "gate-cloud", "cloud")
 ALL_PASSED = (PUBLISH_CONDITION + " && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && "
               + " && ".join(passed(job) for job in EVERY_JOB))
-OWN = re.compile(r"^(\./|FreeSense-org/freesense-os-base/\.github/workflows/[\w.-]+@2\.0$)")
+OWN = re.compile(r"^(\./|FreeSense-org/freesense-(os-base|builder)/\.github/workflows/[\w.-]+@(2\.0|main)$)")
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)")
 
 
@@ -131,7 +150,7 @@ def signing_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     if len(environment) != 1 or len(secret) != 1:
         problems.append("the signing job names its environment once and its secret once")
     if SIGNING_CONDITION not in [lines[number].rstrip() for number in job]:
-        problems.append("the signing job runs only for a dispatch of the 2.0 branch")
+        problems.append(f"the signing job runs only for a dispatch of the {BRANCH} branch")
     if any(re.match(r"^\s+[a-z-]+\s*:\s*writeb", lines[number]) for number in job):
         problems.append("the signing job has no write permission")
     if "      contents: read" not in [lines[number].rstrip() for number in job]:
@@ -193,7 +212,7 @@ def call_exception(lines: list[str], optional: bool = False, system: bool = Fals
     if call not in body or len(token) != 1:
         problems.append("only the call of the designated publisher gets the OIDC token, once")
     if [line for line in body if line.startswith("    if:")] != [condition]:
-        problems.append("publication runs only for an authorized 2.0 dispatch")
+        problems.append(f"publication runs only for an authorized {BRANCH} dispatch")
     needs = next((line for line in body if line.startswith("    needs:")), "")
     if not required <= set(re.findall(r"[\w-]+", needs)):
         problems.append("publication waits for the required qualification jobs")
@@ -235,7 +254,7 @@ def runner_exception(lines: list[str]) -> tuple[set[int], list[str]]:
         if triggers(lines) != RUNNER_ONLY_TRIGGER:
             wrong.append("a workflow with a self-hosted job is started by workflow_dispatch only")
         if not any(line == RUNNER_CONDITION or line.startswith(RUNNER_CONDITION + " && ") for line in body):
-            wrong.append("it runs only for a dispatch of the 2.0 branch")
+            wrong.append(f"it runs only for a dispatch of the {BRANCH} branch")
         if any("||" in line or "always()" in line for line in body if line.startswith("    if:")):
             wrong.append("its condition may not be widened")
         needs = next((line for line in body if line.startswith("    needs:")), "")
@@ -331,15 +350,15 @@ def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  check:", "  mirror:", "  propose:", "  image_test:"]:
         problems.append("the pin renewal has the jobs check, mirror, propose and image_test")
     for name in ("check", "mirror", "propose", "image_test"):
-        if not any(lines[number].startswith("    if:") and "github.ref == 'refs/heads/2.0'" in lines[number] for number in job_range(lines, name)):
-            problems.append(f"the pin job {name} runs only for the 2.0 branch")
+        if not any(lines[number].startswith("    if:") and REF in lines[number] for number in job_range(lines, name)):
+            problems.append(f"the pin job {name} runs only for the {BRANCH} branch")
     for wanted in ("    runs-on: ubuntu-24.04", "      contents: read"):
         if wanted not in body:
             problems.append(f"the mirror job needs the line: {wanted.strip()}")
     if len(environment) != 1 or len(token) != 1:
         problems.append("the mirror job names its environment once and its token once")
     text = chr(10).join(lines)
-    if text.count("pin_mirror.py mirror") != 1 or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|v2-build", text):
+    if text.count("pin_mirror.py mirror") != 1 or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|" + re.escape(BUILD_WORKFLOW[:-4]), text):
         problems.append("the pin renewal only runs pin_mirror.py, opens an issue and starts no build")
     for number in job:
         action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
@@ -360,15 +379,15 @@ def weekly_problems(lines: list[str]) -> list[str]:
     text = "\n".join(lines)
     for name in ("check", "release"):
         job = job_range(lines, name)
-        if not any(lines[number].startswith("    if:") and "github.ref == 'refs/heads/2.0'" in lines[number] for number in job):
-            found.append(f"the weekly job {name} runs only for the 2.0 branch")
+        if not any(lines[number].startswith("    if:") and REF in lines[number] for number in job):
+            found.append(f"the weekly job {name} runs only for the {BRANCH} branch")
     for number, line in enumerate(lines, 1):
-        if re.search(r"\bgh\s+workflow\s+run\b", line) and not re.search(r"\bgh workflow run v2-build\.yml\b.*-f security=true", line):
+        if re.search(r"\bgh\s+workflow\s+run\b", line) and not re.search(r"\bgh workflow run " + re.escape(BUILD_WORKFLOW) + r"\b.*-f security=true", line):
             found.append(f"{number}: the weekly workflow only starts v2-build.yml with security=true")
         if re.search(r"\bgh\s+(release|pr|api)\b|\bgit\s+(push|tag)\b|--field|publish_system=false", line):
             found.append(f"{number}: the weekly workflow only starts the build and opens an issue")
-    if "weekly.py compare" not in text or "gh workflow run v2-build.yml" not in text:
-        found.append("the weekly workflow compares the package set and starts v2-build.yml")
+    if "weekly.py compare" not in text or f"gh workflow run {BUILD_WORKFLOW}" not in text:
+        found.append(f"the weekly workflow compares the package set and starts {BUILD_WORKFLOW}")
     return found
 
 
@@ -436,6 +455,65 @@ def image_uploads(lines: list[str]) -> list[str]:
     return found
 
 
+def input_block(lines: list[str], name: str) -> list[str] | None:
+    """The body of the workflow input `name` (six spaces deep), or None."""
+    for _, indent, _, body in blocks(lines, name):
+        if indent == 6:
+            return body
+    return None
+
+
+def line_problems(text: str, name: str = "") -> list[str]:
+    """What is wrong with the way a workflow chooses its line (lines/<line>/line.json of this repository)."""
+    lines = code_lines(text)
+    known = sorted(found.name for found in LINES)
+    default_line = release_line.load(release_line.DEFAULT, ROOT)
+    found = []
+    environment = re.search(r"^env:\n  FREESENSE_LINE: (.*)$", "\n".join(lines), re.MULTILINE)
+    callable_ = bool({"workflow_dispatch", "workflow_call"} & set(triggers(lines)))
+    allowed = ["${{ inputs.line }}"] if callable_ else [f"'{value}'" for value in known]
+    if not environment or environment[1].strip() not in allowed:
+        found.append(f"1: the top-level env sets FREESENSE_LINE to {' or '.join(allowed)}")
+    if callable_:
+        block = input_block(lines, "line")
+        if block is None:
+            found.append("1: the workflow has no `line` input")
+        else:
+            body = "\n".join(block)
+            default = re.search(r"^\s+default:\s*'?([\w.]+)'?\s*$", body, re.MULTILINE)
+            if not default or default[1] not in known:
+                found.append(f"1: the default of the line input is a line of this repository ({', '.join(known)})")
+            if re.search(r"^\s+type:\s*choice\s*$", body, re.MULTILINE):
+                options = re.findall(r"'([^']+)'", next((row for row in block if row.strip().startswith("options:")), ""))
+                if sorted(options) != known:
+                    found.append(f"1: the options of the line input are the lines of this repository ({', '.join(known)})")
+    for reference in ("freesense_ref", "ports_ref", "packages_ref"):
+        block = input_block(lines, reference)
+        default = re.search(r"^\s+default:\s*'?([\w.-]+)'?\s*$", "\n".join(block or []), re.MULTILINE)
+        if block is not None and (not default or default[1] != default_line.source_branch):
+            found.append(f"1: the default of {reference} is the source branch of line {default_line.name} ({default_line.source_branch})")
+    for checkout in sorted(set(re.findall(r"\b(?:repos|ws)/([\w.-]+)/(?:scripts|build|lines)/", text))):
+        if checkout != default_line.workspace.build_checkout:
+            found.append(f"1: the build repository is checked out as {default_line.workspace.build_checkout}, not {checkout}")
+    return found
+
+
+def lines_problems() -> list[str]:
+    """What is wrong with the line files as a set: the workflows are shared, so these values must agree."""
+    found = []
+    if release_line.DEFAULT not in release_line.names(ROOT):
+        found.append(f"the default line {release_line.DEFAULT} has no lines/ folder")
+    for entry in LINES:
+        for label, value, wanted in (("branch", entry.data["branch"], BRANCH), ("workflows.prefix", entry.data["workflows"]["prefix"], PREFIX),
+                                     ("signing.key_secret", entry.data["signing"]["key_secret"], KEY_SECRET),
+                                     ("workspace.build_checkout", entry.workspace.build_checkout, FIRST["workspace"]["build_checkout"]),
+                                     ("signing.environment", entry.data["signing"]["environment"], f"signing-{entry.name}"),
+                                     ("publish.environment", entry.data["publish"]["environment"], f"publish-{entry.name}")):
+            if value != wanted:
+                found.append(f"line {entry.name}: {label} is {value!r}, the shared workflows need {wanted!r}")
+    return found
+
+
 def workflows(path: Path) -> list[Path]:
     if path.is_file():
         return [path]
@@ -454,9 +532,16 @@ def main() -> int:
         return 1
     dispatchers = {path.resolve() for path in args.dispatcher}
     failures = 0
+    for problem in lines_problems():
+        print(f"lines:{problem}")
+        failures += 1
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
                             file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW, file.name == PIN_WORKFLOW):
+            print(f"{file.as_posix()}:{problem}")
+            failures += 1
+        # Workflows of a checkout without lines/ (a product repository that calls these) have no line of their own.
+        for problem in line_problems(file.read_text(encoding="utf-8"), file.name) if (file.resolve().parents[2] / "lines").is_dir() else ():
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")
