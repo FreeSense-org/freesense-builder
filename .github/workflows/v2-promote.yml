@@ -1,0 +1,85 @@
+name: "2.0 promote to devel"
+
+# Move the devel channel (v2/channels/devel.json + .sig) to a release, with the OWNER's signature. The promote private key
+# is never in GitHub: the owner runs `python3 scripts/promote_sign.py propose --key <promote.key>` locally, which writes the
+# proposed channel file and signs it, and pastes promote_document (base64 of the file) and promote_signature (base64 of the
+# detached Ed25519 signature) into this dispatch. The job verifies the signature against the trust root (role promote for
+# devel), that the sequence is the stored one + 1, that the release is the one the test channel names now (or, with
+# rollback=true, another release), and that the signed manifest and each layer's complete.json are live. Nothing is built or
+# uploaded: the immutable digest repositories already exist. Started by hand only (gh workflow run v2-promote.yml --ref 2.0),
+# approved in the publish-2.0 environment. The job's OIDC identity gets a 30-minute credential from the broker (role
+# v2-promote-writer: v2/channels/devel.json and its .sig only). v2-build.yml never names devel.
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+#
+# Soak evidence is typed in by the person who ran the lab check; nothing here verifies it beyond refusing an empty or
+# too short soak. soak_days is the whole days the test channel digests ran on the lab devices (at least 3) and
+# soak_note names the lab check that passed (lab, build ID and result).
+on:
+  workflow_dispatch:
+    inputs:
+      promote_document:
+        description: Base64 of the proposed devel.json that scripts/promote_sign.py wrote
+        required: true
+        type: string
+      promote_signature:
+        description: Base64 detached Ed25519 signature of that exact file (promote key)
+        required: true
+        type: string
+      rollback:
+        description: 'true to point devel at an older release than the test channel names (a rollback); otherwise false'
+        required: true
+        type: string
+        default: 'false'
+      soak_days:
+        description: Whole days the current test channel ran on the lab devices without a problem (at least 3)
+        required: true
+        type: string
+      soak_note:
+        description: The lab check that passed (lab name, build ID, result); at least 20 characters
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freesense-2-promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: publish-2.0
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The soak must have passed
+        env:
+          SOAK_DAYS: ${{ inputs.soak_days }}
+          SOAK_NOTE: ${{ inputs.soak_note }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${SOAK_DAYS}" =~ ^[0-9]{1,3}$ ]] || (( 10#${SOAK_DAYS} < 3 )); then
+            echo '::error::soak_days must be a whole number of at least 3'
+            exit 1
+          fi
+          if (( ${#SOAK_NOTE} < 20 )); then
+            echo '::error::soak_note must name the lab check that passed (at least 20 characters)'
+            exit 1
+          fi
+      - name: Verify the signed proposal and move the devel channel
+        env:
+          OPTIONAL_RELEASE_KEY_SHA256: ${{ vars.OPTIONAL_RELEASE_KEY_SHA256 }}
+          PROMOTE_DOCUMENT_B64: ${{ inputs.promote_document }}
+          PROMOTE_SIGNATURE_B64: ${{ inputs.promote_signature }}
+          PROMOTE_ROLLBACK: ${{ inputs.rollback }}
+          SOAK_DAYS: ${{ inputs.soak_days }}
+          SOAK_NOTE: ${{ inputs.soak_note }}
+        run: |
+          python3 -B scripts/ci/publish_system.py --promote --evidence "soak ${SOAK_DAYS} days: ${SOAK_NOTE}"

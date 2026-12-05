@@ -1,0 +1,71 @@
+name: "2.0 release publication"
+
+# Publish the signed Base and System layers to v2/base/<sha256>/amd64/ and v2/system/<sha256>/amd64/ of freesense-pkg2,
+# the signed release manifest v2/releases/<build id>.json, the trust root (when the committed one is newer) and move the
+# test channel (v2/channels/test.json) to the release. Only v2-build.yml calls this, only for a dispatch of the 2.0 branch
+# with publish_system, after signing and the Optional publication. The manifest and the channel were signed by the sign
+# job; this job verifies both signatures and the digests again. No secret is stored: the job's OIDC identity gets a
+# 30-minute credential from the broker (role v2-system-writer: v2/base/, v2/system/, v2/releases/, v2/trust/root.json and
+# v2/channels/test.json, each with its .sig). The devel channel is moved only by v2-promote.yml.
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  workflow_call:
+    inputs:
+      build_id:
+        required: true
+        type: string
+      base_repository_sha256:
+        description: SHA-256 of the Base repository archive from the signing job
+        required: true
+        type: string
+      base_record_sha256:
+        description: SHA-256 of the matching Base package inventory
+        required: true
+        type: string
+      system_repository_sha256:
+        description: SHA-256 of the System repository archive from the signing job
+        required: true
+        type: string
+      system_record_sha256:
+        description: SHA-256 of the matching System package inventory
+        required: true
+        type: string
+      optional_digest:
+        description: Optional repository digest published earlier in this run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: publish-2.0
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release
+      - name: Verify and publish the layers, the release manifest, the trust root and the test channel
+        env:
+          OPTIONAL_RELEASE_KEY_SHA256: ${{ vars.OPTIONAL_RELEASE_KEY_SHA256 }}
+          BUILD_ID: ${{ inputs.build_id }}
+          BASE_REPOSITORY_SHA256: ${{ inputs.base_repository_sha256 }}
+          BASE_RECORD_SHA256: ${{ inputs.base_record_sha256 }}
+          SYSTEM_REPOSITORY_SHA256: ${{ inputs.system_repository_sha256 }}
+          SYSTEM_RECORD_SHA256: ${{ inputs.system_record_sha256 }}
+          OPTIONAL_DIGEST: ${{ inputs.optional_digest }}
+        run: >-
+          python3 -B scripts/ci/publish_system.py --build-id "${BUILD_ID}" --artifact release
+          --base-repository-sha256 "${BASE_REPOSITORY_SHA256}" --base-record-sha256 "${BASE_RECORD_SHA256}"
+          --system-repository-sha256 "${SYSTEM_REPOSITORY_SHA256}" --system-record-sha256 "${SYSTEM_RECORD_SHA256}"
+          --optional-digest "${OPTIONAL_DIGEST}"

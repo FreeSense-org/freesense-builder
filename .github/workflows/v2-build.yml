@@ -1,0 +1,895 @@
+name: "2.0 build"
+
+# Nothing is uploaded until the whole run has succeeded: publish-optional and publish-system wait for every other job
+# (skipped optional jobs do not block them), then the downloads (publish) go last: packages first, so the Optional digest
+# baked into an image is live before its download. The smoke tests never contact pkg2; the digest is only written into
+# the image's repository configuration.
+# Build, test and publish the package repositories: the signed Base and System layers with the signed release manifest
+# and the test channel, and the signed Optional snapshot, are uploaded by every run (publish_system and publish_optional
+# default to true; publish_system needs publish_optional), including the nightly start. The installer and cloud images are uploaded as experimental downloads
+# only on request (publish=true, v2-publish.yml), never by a nightly run. The one stored credential is the signing key of the 2.0
+# package repository, in the `sign` job alone, on a GitHub-hosted runner; publication uses the job's OIDC identity.
+#
+# Started by hand (gh workflow run v2-build.yml --ref 2.0) or by the nightly stub of this file on main; never by a push
+# or a pull request. The heavy jobs run on the self-hosted runner that also builds 1.x. 1.x always wins: a hosted gate
+# job fails, without waiting, when 1.x work needs that runner, and a running build is stopped when a 1.x job asks for it.
+# Hosted 1.x workflows do not count.
+# Stage results stay on the runner under ~/freesense2 (scripts/ci/runner.py holds the quota).
+#
+# This repository is public: any signed-in GitHub user can download the artifacts of a run. The installer and cloud
+# images are uploaded only on request (upload_iso, or publish for the transfer to the publish job); otherwise they stay
+# on the runner. The cloud images are built only with cloud_images.
+on:
+  workflow_dispatch:
+    inputs:
+      freesense_ref:
+        description: freesense branch or commit
+        default: '2.0'
+      ports_ref:
+        description: freesense-system-ports branch or commit
+        default: '2.0'
+      packages_ref:
+        description: freesense-packages branch or commit
+        default: '2.0'
+      from_stage:
+        description: Run this stage and the later ones again (empty to reuse what is unchanged)
+        default: ''
+      clean:
+        description: Throw away the kept results and work disk on the runner first
+        type: boolean
+        default: false
+      upload_iso:
+        description: Keep the ISO (and cloud images) as artifacts (any signed-in GitHub user can download them)
+        type: boolean
+        default: false
+      cloud_images:
+        description: Also build and smoke test the cloud images (UFS and ZFS; raw, qcow2, VMDK)
+        type: boolean
+        default: false
+      publish:
+        description: Upload the tested ISO and cloud images as an experimental download (needs cloud_images)
+        type: boolean
+        default: false
+      optional_only:
+        description: Build, sign and qualify Optional Packages against the matching System without making images
+        type: boolean
+        default: false
+      publish_optional:
+        description: Publish the qualified signed Optional snapshot and configure images in this run to use it (on by default; false skips it)
+        type: boolean
+        default: true
+      publish_system:
+        description: Publish the Base and System layers (v2/base/, v2/system/), the signed release manifest and move the test channel to it (on by default; needs publish_optional)
+        type: boolean
+        default: true
+      security:
+        description: Mark the release as one that carries upstream security fixes (set by v2-weekly.yml)
+        type: boolean
+        default: false
+      ignore_window:
+        description: Start outside 20:00-02:00 UTC and run past 06:00 (never past 1.x work)
+        type: boolean
+        default: false
+      nightly:
+        description: Set by the nightly start on main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+# Its own group, not a 1.x one: one 2.0 build at a time.
+concurrency:
+  group: freesense-2-build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      freesense: ${{ steps.commits.outputs.freesense }}
+      ports: ${{ steps.commits.outputs.ports }}
+      packages: ${{ steps.commits.outputs.packages }}
+      base_stage: ${{ steps.driver.outputs.base_stage }}
+      repo_stage: ${{ steps.driver.outputs.repo_stage }}
+      complete: ${{ steps.driver.outputs.complete }}
+      build_id: ${{ steps.commits.outputs.build_id }}
+    steps:
+      - name: Check Optional build and publication inputs
+        if: inputs.optional_only && (inputs.cloud_images || inputs.publish || inputs.upload_iso)
+        run: |
+          echo '::error::optional_only excludes image options.'
+          exit 1
+      - name: A release needs its Optional layer
+        if: inputs.publish_system && !inputs.publish_optional
+        run: |
+          echo '::error::publish_system=true also needs publish_optional=true: a release manifest names all three layers.'
+          exit 1
+      - name: A publication needs the cloud images
+        if: inputs.publish && !inputs.cloud_images
+        run: |
+          echo '::error::publish=true also needs cloud_images=true'
+          exit 1
+      - name: Image publication is never nightly
+        if: inputs.publish && inputs.nightly
+        run: |
+          echo '::error::publish=true (ISO and cloud images) requires a manual non-nightly run. Package repositories are published by every run.'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          fetch-depth: 300
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ inputs.freesense_ref }}
+          path: repos/freesense
+          fetch-depth: 300
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ inputs.ports_ref }}
+          path: repos/freesense-system-ports
+          fetch-depth: 300
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ inputs.packages_ref }}
+          path: repos/freesense-packages
+          fetch-depth: 300
+          persist-credentials: false
+      - name: Record the commits and the build ID
+        id: commits
+        run: |
+          set -euo pipefail
+          {
+            echo "freesense=$(git -C repos/freesense rev-parse HEAD)"
+            echo "ports=$(git -C repos/freesense-system-ports rev-parse HEAD)"
+            echo "packages=$(git -C repos/freesense-packages rev-parse HEAD)"
+            echo "build_id=2.0.0-dev.$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      - name: Read the driver's stages
+        id: driver
+        run: python3 -B ws/freesense-os-base/scripts/ci/driver_stages.py ws/freesense-os-base/build/build >> "${GITHUB_OUTPUT}"
+      - name: A driver without an installer image cannot be dispatched
+        env:
+          COMPLETE: ${{ steps.driver.outputs.complete }}
+        run: test "${COMPLETE}" = true || { echo '::error::build/build has no repo and iso stages'; exit 1; }
+      - name: Report the pins
+        run: python3 -B ws/freesense-os-base/scripts/ci/pin_report.py ws/freesense-os-base/build/lock.json >> "${GITHUB_STEP_SUMMARY}"
+      - name: What changed since the last successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ steps.commits.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/results previous
+          earlier=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch 2.0 --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "${earlier}" ]; then
+            gh run download "${earlier}" --repo "${GITHUB_REPOSITORY}" --name results --dir previous ||
+              echo "The earlier results have expired."
+          fi
+          python3 -B ws/freesense-os-base/scripts/ci/change_list.py --repos repos --build-id "${BUILD_ID}" \
+            --record freesense --record freesense-os-base --record freesense-system-ports --record freesense-packages \
+            --current work/results/sources.json --previous previous/sources.json --output work/results/CHANGES.md
+          cat work/results/CHANGES.md >> "${GITHUB_STEP_SUMMARY}"
+      - name: Check the inputs
+        run: ws/freesense-os-base/build/build --work "${PWD}/work" check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work-check
+          path: |
+            work/state
+            work/out
+            work/cache/catalogue
+            work/results
+          retention-days: 1
+
+  gate-base:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  base:
+    needs: [check, gate-base]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 240
+    env:
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '13500'
+      FREESENSE_BUILD_ID: ${{ needs.check.outputs.build_id }}
+      FREESENSE_REQUIRE_SIGNED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ needs.check.outputs.freesense }}
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ needs.check.outputs.ports }}
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ needs.check.outputs.packages }}
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+            echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
+          } >> "${GITHUB_ENV}"
+      - name: Throw away the kept results
+        if: inputs.clean
+        run: rm -rf "${FREESENSE2_HOME}/work" "${FREESENSE2_HOME}/disk/work.qcow2"
+      # This run's checked inputs go on top of the kept results; the driver's stage hashes decide what is rebuilt.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: work-check
+          path: ${{ env.FREESENSE2_HOME }}/work
+      - name: Build up to the base system
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+          TARGET_STAGE: ${{ needs.check.outputs.base_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --offline)
+          case "${FROM_STAGE}" in
+            check|source|base) options+=(--from "${FROM_STAGE}") ;;
+          esac
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}" "${TARGET_STAGE}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs-base
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/**/*.log
+            ${{ env.FREESENSE2_HOME }}/work/out/*.json
+            ${{ env.FREESENSE2_HOME }}/work/vm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          rm -rf ws repos results
+
+  gate-packages:
+    needs: base
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  packages:
+    needs: [check, base, gate-packages]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 180
+    outputs:
+      optional_stage_key: ${{ steps.optional.outputs.stage_key }}
+    env:
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '9900'
+      FREESENSE_BUILD_ID: ${{ needs.check.outputs.build_id }}
+      FREESENSE_REQUIRE_SIGNED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ needs.check.outputs.freesense }}
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ needs.check.outputs.ports }}
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ needs.check.outputs.packages }}
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+            echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
+          } >> "${GITHUB_ENV}"
+      - name: Build the packages and the unsigned repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+          TARGET_STAGE: ${{ needs.check.outputs.repo_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --offline)
+          case "${FROM_STAGE}" in
+            deps|freesense|repo) options+=(--from "${FROM_STAGE}") ;;
+          esac
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}" "${TARGET_STAGE}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repository-unsigned
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/repo
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-base
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-system
+            ${{ env.FREESENSE2_HOME }}/work/out/repo.json
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-base.json
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-system.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build or reuse the Optional repository independently
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        id: optional
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --reuse)
+          if [[ "${FROM_STAGE}" == optional ]]; then options+=(--force); fi
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/optional "${options[@]}"
+          python3 -c 'import json, sys; print("stage_key=" + json.load(sys.stdin)["key"])' \
+            < "${FREESENSE2_HOME}/work/state/optional.json" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        with:
+          name: optional-repository-unsigned
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/optional
+            ${{ env.FREESENSE2_HOME }}/work/out/optional.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      # FreeBSD removes old snapshots; the signing job takes the pinned image from here.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builder-image
+          path: ${{ env.FREESENSE2_HOME }}/work/cache/images/*.xz
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs-packages
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/**/*.log
+            ${{ env.FREESENSE2_HOME }}/work/out/*.json
+            ${{ env.FREESENSE2_HOME }}/work/vm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          rm -rf ws repos results
+
+  # The only job that sees a secret: the key of the 2.0 test repository. It is GitHub-hosted, so the key never reaches the
+  # shared runner. The environment accepts the 2.0 branch only. It runs nothing but checkout, the artifact actions and
+  # build/sign-repo (scripts/ci/signing.md).
+  sign:
+    needs: [check, packages]
+    if: github.ref == 'refs/heads/2.0' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      optional_repository_sha256: ${{ steps.optional.outputs.repository_sha256 }}
+      optional_record_sha256: ${{ steps.optional.outputs.record_sha256 }}
+      base_repository_sha256: ${{ steps.release.outputs.base_repository_sha256 }}
+      base_record_sha256: ${{ steps.release.outputs.base_record_sha256 }}
+      system_repository_sha256: ${{ steps.release.outputs.system_repository_sha256 }}
+      system_record_sha256: ${{ steps.release.outputs.system_record_sha256 }}
+    environment: signing-2.0
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the virtual machine tools and allow KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf xorriso zstd
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: repository-unsigned
+          path: repository
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: work-check
+          path: check-record
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        with:
+          name: optional-repository-unsigned
+          path: optional-input
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: builder-image
+          path: builder-image
+      - name: Select the pinned builder image
+        run: |
+          set -euo pipefail
+          for image in builder-image/*.xz; do
+            [ ! -f "${image}" ] || echo "FREESENSE_BUILDER_IMAGE=${PWD}/${image}" >> "${GITHUB_ENV}"
+          done
+          echo "FREESENSE_IMAGE_CACHE=${RUNNER_TEMP}/freesense-images" >> "${GITHUB_ENV}"
+      # The key file stays on this throwaway GitHub-hosted runner until the last step shreds it: the release manifest and
+      # the test channel are signed after the Optional qualification.
+      - name: Sign the repositories and verify each with the public key
+        env:
+          SIGNING_KEY_B64: ${{ secrets.FREESENSE_2_PKG_SIGNING_KEY_B64 }}
+          SIGN_OPTIONAL: ${{ inputs.optional_only || inputs.publish_optional || inputs.cloud_images }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${RUNNER_TEMP}/signing.key"
+          printf '%s' "${SIGNING_KEY_B64}" | base64 --decode > "${key}"
+          unset SIGNING_KEY_B64
+          test -s "${key}"
+          echo "FREESENSE_SIGNING_KEY_FILE=${key}" >> "${GITHUB_ENV}"
+          build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          # The installer medium carries pkg itself, like the Base layer.
+          build/sign-repo "${PWD}/repository/repo" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          pkg=(repository/repo-base/All/pkg-[0-9]*.pkg)
+          [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
+          build/sign-repo --pkg "${pkg[0]}" "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          if [[ "${SIGN_OPTIONAL}" == true ]]; then
+            build/sign-repo --pkg "${pkg[0]}" optional-input/optional "${key}" keys/freesense-2.0-pkg.pub
+          fi
+      - name: Qualify the signed Optional packages on a clean System
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        run: python3 -B build/qualify-optional repository/repo-base repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub
+      - name: Record the qualified Optional repository and build manifest
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        id: optional
+        env:
+          OPTIONAL_STAGE_KEY: ${{ needs.packages.outputs.optional_stage_key }}
+        run: |
+          set -euo pipefail
+          mkdir optional-snapshot
+          tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+            --dereference --hard-dereference -C optional-input/optional -cf optional-snapshot/optional-repository.tar .
+          python3 -B build/record_optional.py repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub \
+            optional-snapshot --stage-key "${OPTIONAL_STAGE_KEY}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
+        with:
+          name: optional-repository-signed
+          path: optional-snapshot
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      # The layers, the release manifest (build/record_release.py writes it unsigned) and the test channel, signed with the
+      # key that signed the repositories. v2-publish-system.yml verifies all of it again before anything is uploaded.
+      - name: Record the layers and sign the release manifest and the test channel
+        if: inputs.publish_system
+        id: release
+        env:
+          BUILD_ID: ${{ needs.check.outputs.build_id }}
+          OPTIONAL_DIGEST: ${{ steps.optional.outputs.repository_sha256 }}
+          SECURITY: ${{ inputs.security }}
+          FREESENSE_COMMIT: ${{ needs.check.outputs.freesense }}
+        run: |
+          set -euo pipefail
+          mkdir release-snapshot
+          for layer in base system; do
+            tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+              --dereference --hard-dereference -C "repository/repo-${layer}" -cf "release-snapshot/${layer}-repository.tar" .
+            python3 -B scripts/ci/sign_release.py record-layer "${layer}" "repository/repo-${layer}" release-snapshot |
+              sed "s/^/${layer}_/" >> "${GITHUB_OUTPUT}"
+          done
+          previous=$(python3 -B scripts/ci/sign_release.py fetch-previous "${RUNNER_TEMP}/previous-release.json" | sed -n 's/^previous=//p')
+          options=(--previous "${previous}")
+          [[ -n "${previous}" ]] || options=()
+          if [[ "${SECURITY}" == true ]]; then options+=(--security); fi
+          python3 -B build/record_release.py --base repository/repo-base.json --system repository/repo-system.json \
+            --optional optional-input/optional.json \
+            --digest "base=$(sha256sum release-snapshot/base-repository.tar | cut -d' ' -f1)" \
+            --digest "system=$(sha256sum release-snapshot/system-repository.tar | cut -d' ' -f1)" \
+            --digest "optional=${OPTIONAL_DIGEST}" --id "${BUILD_ID}" --freesense-commit "${FREESENSE_COMMIT}" \
+            "${options[@]}" --output "${RUNNER_TEMP}/release-unsigned.json"
+          python3 -B scripts/ci/sign_release.py release --build-id "${BUILD_ID}" --manifest-unsigned "${RUNNER_TEMP}/release-unsigned.json" \
+            --output release-snapshot --base-tar release-snapshot/base-repository.tar --system-tar release-snapshot/system-repository.tar \
+            --optional-digest "${OPTIONAL_DIGEST}" --security "${SECURITY}" \
+            --packages-json check-record/out/packages.json --key-file "${FREESENSE_SIGNING_KEY_FILE}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish_system
+        with:
+          name: release-signed
+          path: release-snapshot
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repository-signed
+          path: |
+            repository/repo
+            repository/repo-base
+            repository/repo-system
+          retention-days: 1
+      - name: Remove the signing key file
+        if: always()
+        run: |
+          [ -z "${FREESENSE_SIGNING_KEY_FILE:-}" ] || shred -u "${FREESENSE_SIGNING_KEY_FILE}" 2>/dev/null || rm -f "${FREESENSE_SIGNING_KEY_FILE}"
+
+  publish-optional:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_optional
+    needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/v2-publish-optional.yml
+    with:
+      build_id: ${{ needs.check.outputs.build_id }}
+      optional_repository_sha256: ${{ needs.sign.outputs.optional_repository_sha256 }}
+      optional_record_sha256: ${{ needs.sign.outputs.optional_record_sha256 }}
+
+  publish-system:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_system && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
+    needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud, publish-optional]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/v2-publish-system.yml
+    with:
+      build_id: ${{ needs.check.outputs.build_id }}
+      base_repository_sha256: ${{ needs.sign.outputs.base_repository_sha256 }}
+      base_record_sha256: ${{ needs.sign.outputs.base_record_sha256 }}
+      system_repository_sha256: ${{ needs.sign.outputs.system_repository_sha256 }}
+      system_record_sha256: ${{ needs.sign.outputs.system_record_sha256 }}
+      optional_digest: ${{ needs.sign.outputs.optional_repository_sha256 }}
+
+  gate-image:
+    needs: sign
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only && needs.sign.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  image:
+    needs: [check, sign, gate-image]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.gate-image.result == 'success' && needs.sign.result == 'success' && needs.check.result == 'success'
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 180
+    outputs:
+      iso_sha256: ${{ steps.keep.outputs.iso_sha256 }}
+      optional_snapshot: ${{ inputs.publish_optional && needs.sign.outputs.optional_repository_sha256 || '' }}
+    env:
+      FREESENSE_PKG2_SNAPSHOT: ${{ inputs.publish_optional && needs.sign.outputs.optional_repository_sha256 || '' }}
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '9900'
+      FREESENSE_BUILD_ID: ${{ needs.check.outputs.build_id }}
+      FREESENSE_REQUIRE_SIGNED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ needs.check.outputs.freesense }}
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ needs.check.outputs.ports }}
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ needs.check.outputs.packages }}
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+            echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
+          } >> "${GITHUB_ENV}"
+      - name: Make room for the signed repositories
+        run: rm -rf "${FREESENSE2_HOME}/work/out/repo" "${FREESENSE2_HOME}/work/out/repo-base" "${FREESENSE2_HOME}/work/out/repo-system"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: repository-signed
+          path: ${{ env.FREESENSE2_HOME }}/work/out
+      - name: Build and test the installer from the signed repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --offline)
+          case "${FROM_STAGE}" in
+            iso|smoke) options+=(--from "${FROM_STAGE}") ;;
+          esac
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}"
+      - name: Keep the installer on the runner and collect the results
+        id: keep
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py keep --home "${FREESENSE2_HOME}" --id "${FREESENSE_BUILD_ID}"
+          mkdir -p results
+          # Checksums, manifests, logs and the change list only: no package and no image.
+          cp "${FREESENSE2_HOME}"/work/results/* results/
+          (cd "${FREESENSE2_HOME}/work/out" &&
+            find . \( -name '*.json' -o -name '*.log' -o -name 'SHA256SUMS*' \) -exec cp --parents -t "${GITHUB_WORKSPACE}/results" {} +)
+          (cd "${FREESENSE2_HOME}/work/out/iso" && find . -name '*.iso' -exec sha256sum {} +) | tee results/ISO.sha256 >> "${GITHUB_STEP_SUMMARY}"
+          echo "iso_sha256=$(cut -d' ' -f1 results/ISO.sha256)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results
+          path: results
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.upload_iso || inputs.publish || (inputs.nightly && vars.FREESENSE2_UPLOAD_ISO == 'true')
+        with:
+          name: installer-${{ needs.check.outputs.build_id }}
+          path: ${{ env.FREESENSE2_HOME }}/work/out/iso/*.iso
+          if-no-files-found: error
+          compression-level: 0
+          # Only for the transfer to the publish job when nobody asked to keep it.
+          retention-days: ${{ (inputs.upload_iso || inputs.nightly) && 7 || 1 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs-image
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/**/*.log
+            ${{ env.FREESENSE2_HOME }}/work/out/*.json
+            ${{ env.FREESENSE2_HOME }}/work/vm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          rm -rf ws repos results
+
+  gate-cloud:
+    needs: image
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images && !cancelled() && needs.image.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  # The Optional Package repository, the cloud images and their smoke test, from the results the image job left on the
+  # runner.
+  cloud:
+    needs: [check, image, gate-cloud]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images && !cancelled() && needs.gate-cloud.result == 'success' && needs.image.result == 'success' && needs.check.result == 'success'
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 240
+    outputs:
+      sums_sha256: ${{ steps.collect.outputs.sums_sha256 }}
+    env:
+      FREESENSE_PKG2_SNAPSHOT: ${{ needs.image.outputs.optional_snapshot }}
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '7200'
+      FREESENSE_BUILD_ID: ${{ needs.check.outputs.build_id }}
+      FREESENSE_REQUIRE_SIGNED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ needs.check.outputs.freesense }}
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ needs.check.outputs.ports }}
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ needs.check.outputs.packages }}
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+            echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
+          } >> "${GITHUB_ENV}"
+      - name: Build and test the cloud images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --offline)
+          case "${FROM_STAGE}" in
+            cloud|cloud-smoke) options+=(--from "${FROM_STAGE}") ;;
+          esac
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}" cloud-smoke
+      - name: Record the checksums
+        id: collect
+        run: |
+          set -euo pipefail
+          cat "${FREESENSE2_HOME}/work/out/cloud/SHA256SUMS" >> "${GITHUB_STEP_SUMMARY}"
+          echo "sums_sha256=$(sha256sum "${FREESENSE2_HOME}/work/out/cloud/SHA256SUMS" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+      # The images are compressed already. upload_iso keeps them a few days; publish only needs the transfer.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.upload_iso || inputs.publish
+        with:
+          name: cloud-images-${{ needs.check.outputs.build_id }}
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud-smoke.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ inputs.upload_iso && 3 || 1 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cloud-results
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/logs/*.log
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud/manifest.json
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud/SHA256SUMS
+            ${{ env.FREESENSE2_HOME }}/work/out/*.json
+            ${{ env.FREESENSE2_HOME }}/work/vm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          rm -rf ws repos results
+
+  publish:
+    needs: [check, image, cloud, publish-optional, publish-system]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/v2-publish.yml
+    with:
+      build_id: ${{ needs.check.outputs.build_id }}
+      iso_sha256: ${{ needs.image.outputs.iso_sha256 }}
+      cloud_sums_sha256: ${{ needs.cloud.outputs.sums_sha256 }}

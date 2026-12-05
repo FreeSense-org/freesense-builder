@@ -1,0 +1,110 @@
+name: "2.0 FreeBSD base pin"
+
+# Keeps the pinned FreeBSD base package set in our own R2 and proposes the next pin. FreeBSD publishes the packages of the
+# base system as pkg.freebsd.org/FreeBSD:16:amd64/base_weekly (updated on Sundays) and removes old ones; the 2.0 build
+# reads them from our mirror (pin/freebsd-16-amd64/, build/pinset.py), so a build never depends on upstream still having them.
+#
+# check: read base_weekly, verify FreeBSD's signature and key, compare with lock.json and the mirror. Nothing newer and the
+#   pinned set already mirrored: stop, successfully.
+# mirror: a newer set exists. Copy it once to sets/<set>/ with the broker credential (role v2-mirror-writer, environment
+#   publish-2.0), move current.json and index.json, delete the sets older than the newest three (never the one the lock pins).
+# propose: write the lock.json and base-provides.json changes as an artifact and open an issue. A person commits them to the
+#   2.0 branch like any change; this workflow pushes nothing and never starts a build (release-policy.md, R6).
+#
+# Started by hand (gh workflow run v2-pin.yml --ref 2.0) or weekly by the stub scripts/ci/stubs/v2-pin-main.yml on main
+# (a `schedule` runs only on the default branch). scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  workflow_dispatch:
+    inputs:
+      propose_only:
+        description: Do not mirror; only report and propose (needs a set that is already mirrored)
+        type: boolean
+        default: false
+      image_test:
+        description: Experiment only - assemble the builder image from the pinned set and boot it; no mirror, no proposal, no credential
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: freesense-2-pin
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      newer: ${{ steps.plan.outputs.newer }}
+      needs_mirror: ${{ steps.plan.outputs.needs_mirror }}
+      set: ${{ steps.plan.outputs.set }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare base_weekly with the pin
+        id: plan
+        run: python3 -B scripts/ci/pin_mirror.py plan --lock build/lock.json --work "${RUNNER_TEMP}/pin"
+
+  mirror:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.needs_mirror == 'true' && !inputs.propose_only && !inputs.image_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: publish-2.0
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mirror the newer set, move current, prune
+        run: python3 -B scripts/ci/pin_mirror.py mirror --lock build/lock.json --work "${RUNNER_TEMP}/pin"
+
+  propose:
+    needs: [check, mirror]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.image_test && needs.check.outputs.newer == 'true' && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the proposed pin
+        run: python3 -B scripts/ci/pin_mirror.py propose --lock build/lock.json --work "${RUNNER_TEMP}/pin" --output proposal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-proposal
+          path: proposal
+          if-no-files-found: error
+          retention-days: 30
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_SET: ${{ needs.check.outputs.set }}
+        run: |
+          set -euo pipefail
+          gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 FreeBSD base pin: set ${NEW_SET} is mirrored" \
+            --body "A newer base set is in the mirror. The proposed lock.json and base-provides.json changes are in the artifact pin-proposal of ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Commit them to the 2.0 branch after checking that the patch series applies (build/build check). No build was started."
+
+  image_test:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.image_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the host tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends makefs gdisk dosfstools mtools qemu-system-x86 qemu-utils ovmf xorriso zstd
+          if [[ -e /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Assemble the image from the pinned set and boot it
+        run: sudo env "PATH=${PATH}" python3 -B build/assemble_builder.py --work "${RUNNER_TEMP}/assemble" --output "${RUNNER_TEMP}/assemble/builder.qcow2" --smoke

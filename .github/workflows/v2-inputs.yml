@@ -1,0 +1,50 @@
+name: "2.0 build inputs"
+
+# Minutes, on a GitHub-hosted runner: the patches apply and the locked inputs resolve. No build.
+on:
+  push:
+    branches: ['2.0']
+    paths: ['build/**', 'patches/**', 'boot/**', '.github/workflows/v2-inputs.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-inputs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: '2.0'
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: '2.0'
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: '2.0'
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      - name: Report the pins
+        run: python3 -B ws/freesense-os-base/scripts/ci/pin_report.py ws/freesense-os-base/build/lock.json >> "${GITHUB_STEP_SUMMARY}"
+      - name: Check the inputs
+        run: ws/freesense-os-base/build/build --work "${PWD}/work" check

@@ -1,0 +1,59 @@
+name: "2.0 publish"
+
+# Upload one experimental 2.0 build (installer ISO and cloud images) to v2/releases/devel/<build_id>/ of the downloads
+# bucket. Only v2-build.yml calls this, only for a dispatch of the 2.0 branch with publish=true, and only after the
+# build and both smoke tests passed. No secret is stored: the job's OIDC identity gets a 30-minute credential from the
+# broker (freesense-os-base main, docs/credential-broker.md), which accepts this file's job and nothing else.
+# No channel, no package repository and no release listing (docs/release-policy.md).
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  workflow_call:
+    inputs:
+      build_id:
+        required: true
+        type: string
+      iso_sha256:
+        description: Checksum of the ISO as the build runner made it
+        required: true
+        type: string
+      cloud_sums_sha256:
+        description: Checksum of the cloud images' SHA256SUMS as the build runner made it
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: publish-2.0
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-${{ inputs.build_id }}
+          path: installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cloud-images-${{ inputs.build_id }}
+          path: cloud
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: results
+          path: results
+      - name: Verify and upload
+        env:
+          BUILD_ID: ${{ inputs.build_id }}
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+          CLOUD_SUMS_SHA256: ${{ inputs.cloud_sums_sha256 }}
+        run: >-
+          python3 -B scripts/ci/publish.py --build-id "${BUILD_ID}" --installer installer --cloud cloud --results results
+          --iso-sha256 "${ISO_SHA256}" --cloud-sums-sha256 "${CLOUD_SUMS_SHA256}"

@@ -1,0 +1,46 @@
+name: "2.0 Optional repository publication"
+
+on:
+  workflow_call:
+    inputs:
+      build_id:
+        required: true
+        type: string
+      optional_repository_sha256:
+        description: SHA-256 of the repository archive from the signing job
+        required: true
+        type: string
+      optional_record_sha256:
+        description: SHA-256 of the matching Optional package inventory
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: publish-2.0
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: optional-repository-signed
+          path: optional
+      - name: Verify and publish the signed Optional package repository
+        env:
+          OPTIONAL_RELEASE_KEY_SHA256: ${{ vars.OPTIONAL_RELEASE_KEY_SHA256 }}
+          BUILD_ID: ${{ inputs.build_id }}
+          OPTIONAL_REPOSITORY_SHA256: ${{ inputs.optional_repository_sha256 }}
+          OPTIONAL_RECORD_SHA256: ${{ inputs.optional_record_sha256 }}
+        run: >-
+          python3 -B scripts/ci/publish_optional.py --build-id "${BUILD_ID}" --artifact optional
+          --repository-sha256 "${OPTIONAL_REPOSITORY_SHA256}" --record-sha256 "${OPTIONAL_RECORD_SHA256}"

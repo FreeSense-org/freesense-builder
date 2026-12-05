@@ -1,0 +1,125 @@
+name: "2.0 weekly dependency and security release"
+
+# Once a week: has the upstream package set (the dependencies `build/build check` resolves from pkg.freebsd.org) changed
+# against the release the test channel names? Nothing changed: stop. Changed: start v2-build.yml for the 2.0 branch with
+# security=true, which builds, signs, qualifies and publishes a new release to the channel `test` only (never devel; the
+# promote workflow with the owner's signature does that), wait for it and open an issue when the check or the build fails.
+# Nothing is published here and no secret or environment is used; the GITHUB_TOKEN only reads, starts v2-build.yml and
+# opens the issue.
+#
+# This workflow is started by hand (gh workflow run v2-weekly.yml --ref 2.0). GitHub runs a `schedule` only from the default
+# branch, so the weekly start (Sunday 22:00 UTC, inside the 20:00-02:00 window) is the stub scripts/ci/stubs/v2-weekly-main.yml
+# that is copied to main as .github/workflows/v2-weekly.yml; its job runs only when the repository variable
+# V2_WEEKLY_ENABLED is 'true'. Until the owner sets it and copies the stub, nothing runs by itself.
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Release even when the upstream package set is unchanged
+        type: boolean
+        default: false
+      ignore_window:
+        description: Start outside 20:00-02:00 UTC (passed to v2-build.yml)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: freesense-2-weekly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      reason: ${{ steps.compare.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: '2.0'
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: '2.0'
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: '2.0'
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace and resolve the upstream packages
+        run: |
+          set -euo pipefail
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+          ws/freesense-os-base/build/build --work "${PWD}/work" check
+      - name: Compare with the release of the test channel
+        id: compare
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "${FORCE}" == true ]]; then options+=(--force); fi
+          python3 -B repos/freesense-os-base/scripts/ci/weekly.py compare work/out/packages.json "${options[@]}" | tee -a "${GITHUB_OUTPUT}"
+          { echo '## Weekly check'; echo; sed -n 's/^reason=//p' "${GITHUB_OUTPUT}"; } >> "${GITHUB_STEP_SUMMARY}"
+
+  release:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 480
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the build with security=true and wait for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          started=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run v2-build.yml --repo "${GITHUB_REPOSITORY}" --ref 2.0 -f security=true -f ignore_window="${IGNORE_WINDOW}"
+          run=''
+          for _ in $(seq 1 30); do
+            sleep 10
+            run=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch 2.0 --event workflow_dispatch --limit 20 \
+              --json databaseId,createdAt,event,headBranch | python3 -B scripts/ci/weekly.py find-run "${started}") && break
+            run=''
+          done
+          test -n "${run}" || { echo '::error::the build did not start'; exit 1; }
+          echo "Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          gh run watch "${run}" --repo "${GITHUB_REPOSITORY}" --interval 120 --exit-status
+
+  notify:
+    needs: [check, release]
+    if: always() && github.ref == 'refs/heads/2.0' && (needs.check.result == 'failure' || needs.release.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+        run: |
+          set -euo pipefail
+          gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 weekly release failed ($(date -u +%F))" \
+            --body "The weekly job failed: check ${CHECK_RESULT}, build ${RELEASE_RESULT}. The test channel did not move. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
