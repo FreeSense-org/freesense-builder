@@ -18,7 +18,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import line  # noqa: E402
 
-WORKSPACE = line.active().workspace
+LINE = line.active()
+WORKSPACE = LINE.workspace
+# TEMPORARY compatibility step: the sibling repositories of the 2.0 branch still read the lock (and the layer rules) at the old
+# build/ paths of the build checkout. Only the assembled COPY gets them. Remove when the siblings read the lock through the
+# line config (docs/stage2-hardcodes.md). workspace path -> file of this repository.
+LEGACY_PATHS = {f"{WORKSPACE.build_checkout}/build/lock.json": LINE.directory / "lock.json"}
 PRODUCTS = (WORKSPACE.product, WORKSPACE.build_checkout, WORKSPACE.system_ports, WORKSPACE.packages)
 SITES = ("freesense-docs", "freesense.org", "freesense-security")
 ROOT_DOCUMENTS = ("AGENTS.md", "README.md", "NOTICE.md", ".gitignore", ".gitattributes")
@@ -91,6 +96,12 @@ def assemble(repos: Path, destination: Path, optional: set[str]) -> dict[str, in
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(checkout / name, path)
             counts[repository] += 1
+    for target, source in LEGACY_PATHS.items():
+        path = destination / target
+        if path.exists():
+            raise ValueError(f"two repositories provide {target}")
+        if (destination / WORKSPACE.build_checkout).is_dir():
+            shutil.copy2(source, path)
     return counts
 
 
