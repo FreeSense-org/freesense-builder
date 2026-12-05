@@ -145,8 +145,9 @@ def partition(image: Path, number: int) -> tuple[int, int]:
     return first, last - first + 1
 
 
-# makefs rounds the image up past the size it is given (cylinder groups); keep the image smaller than the partition.
-MAKEFS_MARGIN = 64 * 1024 * 1024
+# makefs rounds the image up past the size it is given (cylinder groups); a whole-MiB size keeps it on the block grid, and the margin keeps the image smaller than the partition.
+MIB = 1024 * 1024
+MAKEFS_MARGIN = 64 * MIB
 
 
 def disk(root: Path, work: Path, output: Path) -> Path:
@@ -167,7 +168,7 @@ def disk(root: Path, work: Path, output: Path) -> Path:
     run(["mkfs.vfat", "-F", "32", "-n", "EFISYS", esp])
     run(["mmd", "-i", esp, "::EFI", "::EFI/BOOT"])
     run(["mcopy", "-i", esp, loader, "::EFI/BOOT/BOOTX64.EFI"])
-    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=2", "-s", str(sectors_root * 512 - MAKEFS_MARGIN), root_sectors, root])
+    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=2", "-s", str((sectors_root * 512 - MAKEFS_MARGIN) // MIB * MIB), root_sectors, root])
     for image, first in ((esp, first_esp), (root_sectors, first_root)):
         run(["dd", f"if={image}", f"of={raw}", "bs=512", f"seek={first}", "conv=notrunc", "status=none"])
     output.parent.mkdir(parents=True, exist_ok=True)
