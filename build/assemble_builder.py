@@ -15,6 +15,8 @@ and runs them. Every download is checked against the pinned catalogue. Nothing i
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import json
+import lzma
 import os
 from pathlib import Path
 import shlex
