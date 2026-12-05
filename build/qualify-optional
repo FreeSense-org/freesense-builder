@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Qualify a signed Optional repository against its paired signed Base and System layers in a disposable FreeBSD VM."""
+# Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+import vm
+
+BUILD = Path(__file__).resolve().parent
+
+
+def qualify(base: Path, system: Path, optional: Path, public: Path) -> None:
+    for repository in (base, system, optional):
+        for name in ("All", "packagesite.pkg"):
+            if not (repository / name).exists():
+                raise ValueError(f"{repository} lacks {name}")
+    lock = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="fs-qualify-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+        directory = Path(temporary)
+        payload_bytes = sum(path.stat().st_size for tree in (base, system, optional)
+                            for path in tree.rglob("*") if path.is_file())
+        payload_gib = (payload_bytes + vm.GIB - 1) // vm.GIB
+        # Both raw tar inputs, a guest copy, and a freshly installed System coexist.
+        vm.preflight(directory, 3 + 5 * payload_gib)
+        image = vm.image(lock, Path(os.environ.get("FREESENSE_IMAGE_CACHE") or directory / "images"))
+        given = directory / "given"
+        given.mkdir()
+        shutil.copyfile(public, given / "key.pub")
+        shutil.copyfile(BUILD / "guest/qualify-optional.sh", given / "qualify.sh")
+        disks = {name: (vm.archive(directory / (name + ".raw"), tree, ["."]), True)
+                 for name, tree in (("fsbase", base), ("fssystem", system), ("fsoptional", optional), ("fsgiven", given))}
+        disks["fsqual"] = (vm.sparse(directory / "qualify.raw", max(16, 2 + 5 * payload_gib)), False)
+        body = [
+            'newfs -U "$(disk fsqual)" >/dev/null || return 1',
+            'mount "$(disk fsqual)" /work || return 1',
+            'mkdir -p /work/base /work/system /work/optional /work/given',
+            'tar -xf "$(disk fsbase)" -C /work/base || return 1',
+            'tar -xf "$(disk fssystem)" -C /work/system || return 1',
+            'tar -xf "$(disk fsoptional)" -C /work/optional || return 1',
+            'tar -xf "$(disk fsgiven)" -C /work/given || return 1',
+            'sh /work/given/qualify.sh',
+        ]
+        vm.boot(directory, image, disks, lambda nonce: vm.guest_script(nonce, "", [], False, body="\n".join(body)), 0, 1800)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", type=Path)
+    parser.add_argument("system", type=Path)
+    parser.add_argument("optional", type=Path)
+    parser.add_argument("public_key", type=Path)
+    args = parser.parse_args()
+    try:
+        qualify(args.base, args.system, args.optional, args.public_key)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"FAIL: {error}\n")

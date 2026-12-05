@@ -1,0 +1,32 @@
+{
+  "channel_roles": {
+    "devel": [
+      "promote"
+    ],
+    "stable": [
+      "promote"
+    ],
+    "test": [
+      "signing",
+      "promote"
+    ]
+  },
+  "expires": "2027-06-03T00:00:00Z",
+  "keys": [
+    {
+      "id": "6e9049505708ed7b",
+      "public": "Dw27t4lbi64gbMemktOoCW6z8JXSNKjw5ZL/G8sP4Ys=",
+      "role": "promote",
+      "status": "active"
+    },
+    {
+      "id": "faeaec3aacecae05",
+      "public": "1kayRojFt05riGihsnLfm1z2F/IhVflsAT8vCW+HL6g=",
+      "role": "signing",
+      "status": "active"
+    }
+  ],
+  "revoked": [],
+  "schema": "freesense.v2-trust/v1",
+  "version": 1
+}

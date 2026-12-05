@@ -1,0 +1,154 @@
+{
+	"schema": "freesense.build-lock/v1",
+	"target": "amd64",
+	"base_abi": 1,
+	"targets": {
+		"amd64": {"enabled": true, "abi": "FreeBSD:16:amd64"},
+		"arm64": {"enabled": false, "abi": "FreeBSD:16:aarch64"}
+	},
+	"freebsd_source": {
+		"url": "https://github.com/freebsd/freebsd-src.git",
+		"commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
+		"osversion": 1600032
+	},
+	"freebsd_base": {
+		"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/base_weekly",
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64",
+		"set": "20261129114322",
+		"version": "16.snap20261129114322",
+		"catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
+		"key_sha256": "b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438",
+		"kernel_config": "FREESENSE",
+		"kernel_package": "FreeBSD-kernel-freesense",
+		"replace": {
+			"FreeBSD-rc": {
+				"files": {"/etc/rc": "libexec/rc/rc", "/etc/rc.shutdown": "libexec/rc/rc.shutdown"}
+			},
+			"FreeBSD-runtime": {
+				"files": {"/etc/gettytab": "libexec/getty/gettytab", "/etc/motd.template": "usr.bin/login/motd.template"},
+				"unprivileged": ["/usr/bin/login"]
+			},
+			"FreeBSD-bootloader": {
+				"files": {
+					"/boot/defaults/loader.conf": "stand/defaults/loader.conf",
+					"/boot/lua/drawer.lua": "stand/lua/drawer.lua",
+					"/boot/lua/gfx-install.lua": "stand/lua/gfx-install.lua",
+					"/boot/lua/gfx-orb.lua": "stand/lua/gfx-orb.lua",
+					"/boot/lua/brand-FreeSense.lua": "stand/lua/brand-FreeSense.lua",
+					"/boot/lua/logo-FreeSense.lua": "stand/lua/logo-FreeSense.lua",
+					"/boot/brand-fbsd.4th": "stand/forth/brand-fbsd.4th",
+					"/boot/logo-orb.4th": "stand/forth/logo-orb.4th",
+					"/boot/images/freesense-brand-rev.png": "stand/images/freesense-brand-rev.png",
+					"/boot/images/freesense-install-brand-rev.png": "stand/images/freesense-install-brand-rev.png",
+					"/boot/images/freesense-logo-rev.png": "stand/images/freesense-logo-rev.png"
+				},
+				"remove": ["/boot/images/freebsd-brand-rev.png", "/boot/images/freebsd-brand.png", "/boot/images/freebsd-install-brand-rev.png", "/boot/images/freebsd-logo-rev.png"],
+				"wiring": ["stand/lua/Makefile", "stand/images/Makefile"]
+			},
+			"FreeBSD-ppp": {
+				"programs": {"/usr/sbin/ppp": "usr.sbin/ppp"}
+			},
+			"FreeBSD-utilities": {
+				"programs": {"/usr/bin/resizewin": "usr.bin/resizewin"},
+				"unprivileged": ["/usr/bin/quota"]
+			},
+			"FreeBSD-pf": {
+				"unprivileged": ["/usr/sbin/authpf", "/usr/sbin/authpf-noip"]
+			}
+		},
+		"not_shipped": {
+			"release/": "build configuration",
+			"tests/": "the FreeBSD test suite",
+			"usr.sbin/bsdinstall/": "2.0 installs with freesense-install",
+			"share/man/": "no manual pages for our changes"
+		},
+		"optional_support": {
+			"FreeBSD-libmilter": "ClamAV, which WebGateway-AV needs, links libmilter",
+			"FreeBSD-netmap": "Suricata links libnetmap"
+		}
+	},
+	"builder_image": {
+		"file": "FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
+		"url": "https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
+		"sha256": "3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0",
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz"
+	},
+	"kernel_contrib": {
+		"intel-ipsec-mb": {
+			"url": "https://github.com/intel/intel-ipsec-mb.git",
+			"commit": "1ef14617d9415ac79d261c06b7ec98143e43ad42",
+			"destination": "sys/contrib/intel-ipsec-mb",
+			"exclude": ["docs"],
+			"license": "BSD-3-Clause (some files Apache-2.0, from OpenSSL)"
+		},
+		"nasm": {
+			"file": "nasm-2.16.03.tar.xz",
+			"urls": [
+				"https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz",
+				"https://mirror.sobukus.de/files/src/nasm/nasm-2.16.03.tar.xz"
+			],
+			"sha256": "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148",
+			"destination": "sys/contrib/intel-ipsec-mb/.nasm",
+			"license": "BSD-2-Clause"
+		}
+	},
+	"tree_files": {
+		"add": {
+			"stand/images/freesense-brand-rev.png": "boot/images/freesense-brand-rev.png",
+			"stand/images/freesense-install-brand-rev.png": "boot/images/freesense-install-brand-rev.png",
+			"stand/images/freesense-logo-rev.png": "boot/images/freesense-logo-rev.png"
+		},
+		"remove": [
+			"stand/images/freebsd-brand-rev.png",
+			"stand/images/freebsd-brand.png",
+			"stand/images/freebsd-install-brand-rev.png",
+			"stand/images/freebsd-logo-rev.png"
+		]
+	},
+	"packages": {
+		"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/latest"
+	},
+	"ports_source": {
+		"url": "https://github.com/freebsd/freebsd-ports.git",
+		"commit": "68edce2ee778a82cc41138f080f66bc5b43cfbcc"
+	},
+	"custom_ports": {
+		"security/openvpn": {
+			"package": "openvpn",
+			"why": "1.2 builds --x509-username-field and async push",
+			"set": ["ASYNC_PUSH", "X509ALTUSERNAME"],
+			"unset": ["EASYRSA", "TEST"],
+			"runtime": ["liblz4", "lzo2", "pkcs11-helper"]
+		},
+		"security/strongswan": {
+			"package": "strongswan",
+			"why": "the stock package has no eap-radius or xauth-generic; options as in 1.2",
+			"set": ["CURL", "EAPDYNAMIC", "EAPRADIUS", "EAPSIMFILE", "GCM", "IKEV1", "UNBOUND", "XAUTH", "IPSECKEY", "PKCS11", "PKI", "UNITY", "VICI", "VSTR", "SWANCTL"],
+			"unset": ["EAPAKA3GPP2", "BUILTIN", "LIBC", "SMP"],
+			"runtime": ["curl", "ldns", "unbound", "vstr"]
+		},
+		"net/miniupnpd": {
+			"package": "miniupnpd",
+			"why": "the stock package does not check for ports already in use; options as in 1.2 (the port always uses pf)",
+			"set": ["CHECK_PORTINUSE", "IPV6"],
+			"unset": [],
+			"runtime": ["libpfctl"]
+		},
+		"shells/scponly": {
+			"package": "scponly",
+			"why": "the stock package has no chroot shell (scponlyc); options as in 1.2",
+			"set": ["CHROOT", "SCP", "WILDCARDS", "WINSCP"],
+			"unset": ["DEFAULT_CHDIR", "GFTP", "RSYNC", "SUBVERSION", "SVNSERVE", "UNISON"],
+			"runtime": []
+		}
+	},
+	"build_host": {
+		"packages": ["python3", "git-lite"],
+		"cloud_packages": ["qemu-tools"]
+	},
+	"php": {
+		"package": "php86",
+		"core_extensions": ["openssl"],
+		"built_extensions": {}
+	}
+}

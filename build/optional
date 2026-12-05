@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Build the Optional Package repository: build/optional [--work DIR] [--sign-key KEY --public-key PUB]
+
+A job of its own beside build/build, which also runs it as its optional stage (the cloud images take the guest agents
+from it): it reads the System's port tree because Optional Packages depend on the System,
+and nothing of the System build reads anything here. It builds the origins of freesense-packages/publish.list with the
+pinned ports tree and writes <work>/out/optional: All/ with those packages and the third-party packages that run with
+them and are not part of the System, the catalogue, and optional.json. --sign-key signs it (build/sign-repo). On
+Linux with KVM it runs in a throwaway VM from the pinned image, on FreeBSD (root, pinned release) directly.
+--mirror and FREESENSE_BUILDER_IMAGE as in build/build. See freesense-packages/README.md.
+"""
+# Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+BUILD = Path(__file__).resolve().parent
+sys.path.insert(0, str(BUILD))
+import packages  # noqa: E402
+import source  # noqa: E402
+import stages  # noqa: E402
+import vm  # noqa: E402
+
+PACKAGES = "freesense-packages"
+LIST = "publish.list"
+TRAIN = "2.0"
+# The name starts with FreeSense: Package Manager treats it as a FreeSense repository, which may carry FreeSense-pkg-*.
+REPOSITORY = "FreeSense-optional"
+OWN_MAINTAINER = "coreteam@freesense.org"
+
+
+def driver():
+    loader = importlib.machinery.SourceFileLoader("freesense_build", str(BUILD / "build"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def published(workspace: Path) -> list[str]:
+    lines = (workspace / PACKAGES / LIST).read_text(encoding="utf-8").splitlines()
+    origins = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    for origin in origins:
+        if not re.fullmatch(r"[a-z-]+/FreeSense-pkg-[A-Za-z0-9_-]+", origin) or not (workspace / PACKAGES / origin / "Makefile").is_file():
+            raise ValueError(f"{LIST}: {origin} is not an Optional Package port")
+    if not origins:
+        raise ValueError(f"{LIST} names no port")
+    return with_helpers(workspace, origins)
+
+
+def with_helpers(workspace: Path, origins: list[str]) -> list[str]:
+    """The listed ports and the ports of our own they depend on (a helper such as a vendored binary: MAINTAINER is the core
+    team; an overlay of a FreeSense-less upstream port such as lldpd is not one), which are built and published with them.
+    The dependencies of a helper count too."""
+    found = list(origins)
+    for origin in found:
+        text = (workspace / PACKAGES / origin / "Makefile").read_text(encoding="utf-8")
+        for word in packages.make_words(text, "RUN_DEPENDS") + packages.make_words(text, "LIB_DEPENDS"):
+            helper = packages.dependency(word)[3].split("@")[0]
+            makefile = workspace / PACKAGES / helper / "Makefile"
+            if helper not in found and makefile.is_file() and OWN_MAINTAINER in makefile.read_text(encoding="utf-8"):
+                found.append(helper)
+    return found
+
+
+def requirements(workspace: Path, origins: list[str], php: dict) -> tuple[dict, list]:
+    """The listed ports by package name, and what they ask for, as packages.requirements does for the System."""
+    ours, wanted = {}, []
+    for origin in origins:
+        text = (workspace / PACKAGES / origin / "Makefile").read_text(encoding="utf-8")
+        names = packages.make_words(text, "PORTNAME")
+        if len(names) != 1:
+            raise ValueError(f"{origin}: expected one PORTNAME")
+        ours["".join(packages.make_words(text, "PKGNAMEPREFIX")) + names[0] + "".join(packages.make_words(text, "PKGNAMESUFFIX"))] = origin
+        for word in packages.make_words(text, "RUN_DEPENDS") + packages.make_words(text, "LIB_DEPENDS"):
+            name, operator, version, where = packages.dependency(word)
+            wanted.append((name, origin, operator, version, where))
+        if any(use.split(":")[0] == "php" for use in packages.make_words(text, "USES")):
+            wanted.append((php["package"], origin, "", "", ""))
+        for extension in packages.make_words(text, "USE_PHP"):
+            if extension.split(":")[0] not in php["core_extensions"]:
+                wanted.append((f"{php['package']}-{extension.split(':')[0]}", origin, "", "", ""))
+    return ours, wanted
+
+
+def plan(workspace: Path, lock: dict, catalogue: dict, base: dict, origins: list[str]) -> dict:
+    """What to download for the port build, and which third-party packages the repository carries: those the Optional
+    Packages run with that no System installation has."""
+    system_ours, system_wanted = packages.requirements(workspace, lock["php"])
+    ours, wanted = requirements(workspace, origins, lock["php"])
+    kernel = {lock["freebsd_base"]["kernel_package"]: "base"}
+
+    def resolve(names: dict, asked: list) -> dict:
+        result = packages.resolve({**names, **kernel}, asked, catalogue, lock, base)
+        if result["errors"]:
+            raise ValueError("\n".join(result["errors"]))
+        return result
+
+    shipped_ours, shipped_wanted = packages.with_custom_ports(system_ours, system_wanted, lock["custom_ports"])
+    shipped_wanted = packages.with_optional_support(shipped_wanted, lock["freebsd_base"]["optional_support"])
+    owned = {**shipped_ours, **ours}
+    wanted = packages.by_origin(wanted, owned, catalogue)
+    system = resolve(shipped_ours, shipped_wanted)
+    optional = resolve({**shipped_ours, **ours}, wanted)
+    # The port build only registers dependencies: stock packages stand in for the System's own builds.
+    register = resolve({**system_ours, **ours}, system_wanted + wanted)
+    if missing := sorted(set(optional["base_packages"]) - set(system["base_packages"])):
+        raise ValueError(f"Optional Packages need base packages no System has: {', '.join(missing)}")
+    return {"register": register["catalogue"],
+            "extra": {name: entry for name, entry in optional["catalogue"].items() if name not in system["catalogue"]}}
+
+
+def selected(context, workspace: Path, origins: list[str]) -> dict:
+    """Resolve the same package set for the cache key and the native build."""
+    archive = context.catalogue()
+    text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
+    base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
+    return plan(workspace, context.lock, packages.read_catalogue(text.decode("utf-8")), base, origins)
+
+
+def inside(context, workspace: Path) -> None:
+    """On the pinned FreeBSD host."""
+    stages.require_builder(context)
+    origins, lock = published(workspace), context.lock
+    chosen = selected(context, workspace, origins)
+
+    deps = stages.fresh(context.work / "optional-deps")
+    files = {}
+    print(f"build/optional: downloading {len(chosen['register'])} packages", flush=True)
+    for entry in packages.manifest(chosen["register"]):
+        name = f"{entry['name']}-{entry['version']}.pkg"
+        files[entry["name"]] = source.fetch_file(stages.cached_package(context.cache / "packages", name, entry["sum"]),
+                                                 [f"{lock['packages']['repository']}/{entry['repopath']}"], entry["sum"], context.mirror)
+        stages.link(files[entry["name"]], deps / name)
+
+    ports = context.ensure_ports()
+    system = stages.fresh(context.work / "optional-system")
+    build_packages = workspace / packages.PORTS / "build-packages.sh"
+    stages.run_logged(["sh", build_packages, "-p", ports, "-d", deps, "-o", system, "-w", context.work / "ports-work", "-s", workspace],
+                      context.logs / "optional-system.log", "System packages to build against", r"^(build-packages:|PACKAGES-READY)")
+    out = stages.fresh(context.out / "optional")
+    everything = out / "All"
+    everything.mkdir()
+    stages.run_logged(["sh", BUILD / "guest/optional.sh", ports, workspace / PACKAGES, workspace / packages.PORTS, system, deps,
+                       everything, context.work / "optional-work", TRAIN, *origins],
+                      context.logs / "optional.log", "Optional Packages", r"^build/optional:")
+    built = sorted(path.name for path in everything.glob("*.pkg"))
+    for name in sorted(chosen["extra"]):
+        stages.link(files[name], everything / files[name].name)
+    subprocess.run(["pkg", "repo", "-q", str(out)], check=True)
+
+    # An installed System with nothing but this repository must be able to take every package of it.
+    check = stages.fresh(context.work / "optional-check")
+    (check / "repos").mkdir()
+    (check / "repos/check.conf").write_text(f'{REPOSITORY}: {{ url: "file://{out}", signature_type: "none", enabled: yes }}\n',
+                                            encoding="utf-8")
+    shutil.copytree(context.work / "optional-work/root", check / "root")
+    command = ["pkg", "--rootdir", str(check / "root"), "--repo-conf-dir", str(check / "repos"), "-o", "IGNORE_OSVERSION=yes"]
+    installed = subprocess.run([*command, "query", "%n"], check=True, capture_output=True, text=True).stdout.split()
+    leftover = [name for name in chosen["extra"] if name in installed]
+    if leftover:
+        subprocess.run([*command, "delete", "-qfy", *leftover], check=True)
+    subprocess.run([*command, "update", "-qf"], check=True)
+    wanted = sorted(requirements(workspace, origins, lock["php"])[0])
+    # A dry run exits non-zero when there is something to do; the listing is the proof.
+    result = subprocess.run([*command, "install", "-n", "-r", REPOSITORY, *wanted], capture_output=True, text=True,
+                            env={**os.environ, "ASSUME_ALWAYS_YES": "yes"})
+    listing = result.stdout + result.stderr
+    if missing := [name for name in [*wanted, *chosen["extra"]] if f"\t{name}: " not in listing]:
+        raise ValueError(f"the repository does not resolve ({', '.join(missing)} not in the plan):\n{listing[-3000:]}")
+    stages.write_record(context, "optional", {"repository": REPOSITORY, "built": built, "origins": origins,
+                                              "third_party": packages.manifest(chosen["extra"]),
+                                              "packages": stages.listing(everything)})
+    print(f"build/optional: {len(built)} Optional Packages, {len(chosen['extra'])} third-party packages", flush=True)
+
+
+def in_vm(context, mirror: Path | None) -> None:
+    lock = context.lock
+    vm.preflight(context.work, 20)
+    base = vm.image(lock, context.cache / "images")
+    with vm.Scratch(context.work / "vm-optional") as directory:
+        incoming = vm.archive(directory / "tree.raw", context.workspace, vm.TREE, (".git", "__pycache__", "local-output", "node_modules"))
+        kept = ["cache/catalogue", "cache/packages", "cache/distfiles"]
+        cache = vm.archive(directory / "in.raw", context.work, kept)
+        outgoing = vm.sparse(directory / "out.raw", 8)
+        body = "\n".join([
+            # A kept work disk (FREESENSE_VM_DISK) has the last run's tree and results.
+            "rm -rf /work/tree /work/out/optional /work/out/optional.json /work/out/logs",
+            "mkdir -p /work/tree",
+            "tar -xf \"$(disk fstree)\" -C /work/tree",
+            "tar -xf \"$(disk fsin)\" -C /work",
+            "chown -R root:wheel /work",
+            "status=0",
+            "python3 /work/tree/freesense-os-base/build/optional --work /work || status=$?",
+            "cd /work",
+            "have=",
+            "for name in out/optional out/optional.json out/logs cache/catalogue cache/packages cache/distfiles; do"
+            " [ ! -e \"$name\" ] || have=\"$have $name\"; done",
+            "tar -cf \"$(disk fsout)\" $have",
+            "return $status",
+        ])
+        disks = {"fstree": (incoming, True), "fsin": (cache, True), "fsout": (outgoing, False)}
+        repository = f'Locked: {{ url: "{lock["packages"]["repository"]}", signature_type: "fingerprints", ' \
+                     'fingerprints: "/usr/share/keys/pkg", enabled: yes }'
+        try:
+            vm.boot(directory, base, disks, lambda nonce: vm.guest_script(nonce, repository, lock["build_host"]["packages"], True, body),
+                    40, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 3600))
+        finally:
+            results = directory / "results"
+            with outgoing.open("rb") as stream:
+                if stream.read(512)[257:262] == b"ustar":
+                    results.mkdir()
+                    subprocess.run(["tar", "-xf", str(outgoing), "-C", str(results), "--no-same-owner"], check=True)
+                    for name in ("out/optional", "out/optional.json", "out/logs", *kept):
+                        if name == "out/logs" and (results / name).is_dir():
+                            # Beside the logs of the other stages, not instead of them.
+                            shutil.copytree(results / name, context.work / name, dirs_exist_ok=True)
+                        elif (results / name).exists():
+                            target = context.work / name
+                            if target.is_dir():
+                                shutil.rmtree(target)
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            (results / name).replace(target)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--work", type=Path, default=BUILD.parents[1] / "local-output" / "build")
+    parser.add_argument("--mirror", type=Path)
+    parser.add_argument("--reuse", action="store_true", help="reuse the independently keyed Optional stage of a checked build")
+    parser.add_argument("--force", action="store_true", help="refresh the keyed stage even when its inputs are unchanged")
+    parser.add_argument("--sign-key", type=Path, help="sign the repository with this private key")
+    parser.add_argument("--public-key", type=Path, help="the public key that verifies the signature")
+    args = parser.parse_args()
+    if bool(args.sign_key) != bool(args.public_key):
+        parser.error("--sign-key and --public-key go together")
+    if args.force and not args.reuse:
+        parser.error("--force requires --reuse")
+    work = args.work.resolve()
+    linux = sys.platform.startswith("linux")
+    build = driver()
+    context = build.Context(work, args.mirror.resolve() if args.mirror else None, not (work / "cache/catalogue/packagesite.pkg").is_file())
+    if args.reuse:
+        build.run_stages(context, "optional", "optional" if args.force else None, first="optional")
+    elif not linux:
+        inside(context, context.workspace)
+    else:
+        in_vm(context, context.mirror)
+    if args.sign_key:
+        repository = context.out / "optional"
+        pkg = next(iter(sorted((context.cache / "packages").glob("*/pkg-[0-9]*.pkg"))), None)
+        if pkg is None:
+            raise ValueError("no pkg package in the cache to sign with")
+        command = [sys.executable, str(BUILD / "sign-repo"), "--pkg", str(pkg), str(repository), str(args.sign_key.resolve()),
+                   str(args.public_key.resolve())]
+        if subprocess.run(command).returncode:
+            raise ValueError("signing the repository failed")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f"FAIL: {error}")
+    except KeyboardInterrupt:
+        sys.exit("FAIL: interrupted")

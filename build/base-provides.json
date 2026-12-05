@@ -1,0 +1,2958 @@
+{
+ "comment": "Written by record_base.py from the pinned base package set (lock.json freebsd_base).",
+ "freebsd_commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
+ "base_catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
+ "set": "20261129114322",
+ "packages": {
+  "FreeBSD-acct": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-acpi": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-apm": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-at": {
+   "deps": [
+    "FreeBSD-cron",
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libpam.so.6",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-atf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libprivateatf-c++.so.2",
+    "libprivateatf-c.so.1"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-atf-dev": {
+   "deps": [
+    "FreeBSD-atf"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libprivateatf-c.so.1"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-atf-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5"
+   ],
+   "shlibs_provided": [
+    "libprivateatf-c++.so.2",
+    "libprivateatf-c.so.1"
+   ]
+  },
+  "FreeBSD-audit": {
+   "deps": [],
+   "shlibs_required": [
+    "libbsm.so.3",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35",
+    "libthr.so.3",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": [
+    "libprivateauditd.so.5"
+   ]
+  },
+  "FreeBSD-audit-dev": {
+   "deps": [
+    "FreeBSD-audit"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-audit-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libbsm.so.3"
+   ]
+  },
+  "FreeBSD-autofs": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bhyve": {
+   "deps": [
+    "FreeBSD-acpi"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcam.so.7",
+    "libcrypto.so.35",
+    "libmd.so.7",
+    "libnetgraph.so.4",
+    "libnv.so.1",
+    "libprivate9p.so.1",
+    "libsbuf.so.6",
+    "libthr.so.3",
+    "libutil.so.10",
+    "libuvmem.so.1",
+    "libvmmapi.so.7",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-blocklist": {
+   "deps": [],
+   "shlibs_required": [
+    "libblocklist.so.0",
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-blocklist-dev": {
+   "deps": [
+    "FreeBSD-blocklist"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-blocklist-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libblacklist.so.0",
+    "libblocklist.so.0"
+   ]
+  },
+  "FreeBSD-bluetooth": {
+   "deps": [
+    "FreeBSD-ppp"
+   ],
+   "shlibs_required": [
+    "libbluetooth.so.4",
+    "libc.so.7",
+    "libkvm.so.7",
+    "libsdp.so.4",
+    "libusb.so.4",
+    "libusbhid.so.4",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bluetooth-dev": {
+   "deps": [
+    "FreeBSD-bluetooth"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bluetooth-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libbluetooth.so.4",
+    "libsdp.so.4"
+   ]
+  },
+  "FreeBSD-bmake": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bootloader": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bootloader-dev": {
+   "deps": [
+    "FreeBSD-bootloader"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bsdconfig": {
+   "deps": [
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bsdinstall": {
+   "deps": [
+    "FreeBSD-flua",
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [
+    "libarchive.so.7",
+    "libc.so.7",
+    "libfetch.so.6",
+    "libgeom.so.5",
+    "libm.so.5",
+    "libprivatebsddialog.so.0",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bsnmp": {
+   "deps": [],
+   "shlibs_required": [
+    "libbegemot.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libdevinfo.so.7",
+    "libgeom.so.5",
+    "libkvm.so.7",
+    "libm.so.5",
+    "libmemstat.so.3",
+    "libnetgraph.so.4",
+    "libnv.so.1",
+    "libutil.so.10",
+    "libwrap.so.6"
+   ],
+   "shlibs_provided": [
+    "libbsnmp.so.7"
+   ]
+  },
+  "FreeBSD-bsnmp-dev": {
+   "deps": [
+    "FreeBSD-bsnmp"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bzip2": {
+   "deps": [],
+   "shlibs_required": [
+    "libbz2.so.4",
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bzip2-dev": {
+   "deps": [
+    "FreeBSD-bzip2"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-bzip2-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libbz2.so.4"
+   ]
+  },
+  "FreeBSD-caroot": {
+   "deps": [
+    "FreeBSD-certctl"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ccdconfig": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgeom.so.5"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-certctl": {
+   "deps": [
+    "FreeBSD-openssl"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-clang": {
+   "deps": [
+    "FreeBSD-libcompiler_rt-dev",
+    "FreeBSD-lld"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libexecinfo.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libncursesw.so.9",
+    "libprivatezstd.so.5",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libprivateclang.so.21",
+    "libprivatellvm.so.21"
+   ]
+  },
+  "FreeBSD-clang-dev": {
+   "deps": [
+    "FreeBSD-clang"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libprivatellvm.so.21"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-clibs": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libdl.so.1",
+    "libgcc_s.so.1",
+    "libgcc_s_asneeded.so.1",
+    "libm.so.5",
+    "librt.so.1",
+    "libssp.so.0",
+    "libsys.so.7",
+    "libthr.so.3"
+   ]
+  },
+  "FreeBSD-clibs-dev": {
+   "deps": [
+    "FreeBSD-clibs"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgcc_s.so.1",
+    "libsys.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-console-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libm.so.5",
+    "libprivatebsddialog.so.0",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-cron": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7",
+    "libpam.so.6",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-csh": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypt.so.5",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ctf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libdwarf.so.4",
+    "libelf.so.2",
+    "libspl.so.2",
+    "libthr.so.3",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ctf-dev": {
+   "deps": [
+    "FreeBSD-ctf"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libspl.so.2",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ctf-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libspl.so.2",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libctf.so.2"
+   ]
+  },
+  "FreeBSD-ctl": {
+   "deps": [],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libc++.so.1",
+    "libc.so.7",
+    "libcam.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libmd.so.7",
+    "libnv.so.1",
+    "libprivateucl.so.1",
+    "libsbuf.so.6",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-cxgbe-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libpcap.so.8"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-devd": {
+   "deps": [
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-devmatch": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libdevinfo.so.7"
+   ]
+  },
+  "FreeBSD-devmatch-dev": {
+   "deps": [
+    "FreeBSD-devmatch"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-dhclient": {
+   "deps": [
+    "FreeBSD-resolvconf"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcap_syslog.so.1",
+    "libcasper.so.1",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-dma": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-dtrace": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libctf.so.2",
+    "libelf.so.2",
+    "libproc.so.5",
+    "librt.so.1",
+    "librtld_db.so.2",
+    "libspl.so.2",
+    "libthr.so.3",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": [
+    "libdtrace.so.2"
+   ]
+  },
+  "FreeBSD-dtrace-dev": {
+   "deps": [
+    "FreeBSD-dtrace"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libctf.so.2",
+    "libelf.so.2",
+    "libproc.so.5",
+    "librtld_db.so.2",
+    "libthr.so.3",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-dwatch": {
+   "deps": [
+    "FreeBSD-dtrace"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ee": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libncursesw.so.9",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-efi-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libgeom.so.5",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": [
+    "libefivar.so.1"
+   ]
+  },
+  "FreeBSD-efi-tools-dev": {
+   "deps": [
+    "FreeBSD-efi-tools"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-examples": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-fd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-fetch": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libmd.so.7",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": [
+    "libfetch.so.6"
+   ]
+  },
+  "FreeBSD-fetch-dev": {
+   "deps": [
+    "FreeBSD-fetch"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libmd.so.7",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-firmware-iwm": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-flua": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libedit.so.8",
+    "libjail.so.1",
+    "libm.so.5",
+    "libmd.so.7",
+    "libprivateucl.so.1",
+    "libprivateyaml.so.1"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-flua-dev": {
+   "deps": [
+    "FreeBSD-flua"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ftp": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libedit.so.8"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-fwget": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-games": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libm.so.5",
+    "libncursesw.so.9",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-geom": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libgeom.so.5",
+    "libmd.so.7",
+    "libufs.so.8",
+    "libutil.so.10",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ggate": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgeom.so.5",
+    "libthr.so.3",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-googletest": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libregex.so.1",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libprivategmock.so.0",
+    "libprivategmock_main.so.0",
+    "libprivategtest.so.0",
+    "libprivategtest_main.so.0"
+   ]
+  },
+  "FreeBSD-googletest-dev": {
+   "deps": [
+    "FreeBSD-googletest"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libprivategmock.so.0",
+    "libprivategtest.so.0",
+    "libregex.so.1",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-gssd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgssapi_krb5.so.122",
+    "libk5crypto.so.122",
+    "libkrb5.so.122",
+    "libkrb5support.so.122"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-hast": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgeom.so.5",
+    "libmd.so.7",
+    "libthr.so.3",
+    "libutil.so.10",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-hostapd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libpcap.so.8",
+    "libssl.so.35",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-hyperv-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-inetd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libipsec.so.4",
+    "libutil.so.10",
+    "libwrap.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ipf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libkvm.so.7",
+    "libncursesw.so.9",
+    "libpcap.so.8",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ipfw": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libjail.so.1",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-iscsi": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7",
+    "libutil.so.10",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-jail": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libjail.so.1",
+    "libkvm.so.7",
+    "libutil.so.10",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kerberos": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcom_err.so.122",
+    "libedit.so.8",
+    "libgssapi_krb5.so.122",
+    "libgssrpc.so.122",
+    "libk5crypto.so.122",
+    "libkadm5clnt_mit.so.122",
+    "libkadm5srv_mit.so.122",
+    "libkdb5.so.122",
+    "libkrb5.so.122",
+    "libkrb5support.so.122",
+    "libpam.so.6",
+    "libsys.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kerberos-dev": {
+   "deps": [
+    "FreeBSD-kerberos"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcom_err.so.122",
+    "libcrypto.so.35",
+    "libgssapi_krb5.so.122",
+    "libgssrpc.so.122",
+    "libk5crypto.so.122",
+    "libkdb5.so.122",
+    "libkrb5.so.122",
+    "libkrb5support.so.122",
+    "libverto.so.122"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kerberos-kdc": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcom_err.so.122",
+    "libcrypto.so.35",
+    "libedit.so.8",
+    "libgssapi_krb5.so.122",
+    "libgssrpc.so.122",
+    "libk5crypto.so.122",
+    "libkadm5clnt_mit.so.122",
+    "libkadm5srv_mit.so.122",
+    "libkdb5.so.122",
+    "libkrad.so.122",
+    "libkrb5.so.122",
+    "libkrb5support.so.122",
+    "libm.so.5",
+    "libssl.so.35",
+    "libsys.so.7",
+    "libutil.so.10",
+    "libverto.so.122"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kerberos-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35"
+   ],
+   "shlibs_provided": [
+    "libcom_err.so.122",
+    "libgssapi_krb5.so.122",
+    "libgssrpc.so.122",
+    "libk5crypto.so.122",
+    "libkadm5clnt_mit.so.122",
+    "libkadm5srv_mit.so.122",
+    "libkdb5.so.122",
+    "libkrad.so.122",
+    "libkrb5.so.122",
+    "libkrb5support.so.122",
+    "libverto.so.122"
+   ]
+  },
+  "FreeBSD-kernel-generic": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-generic-mmccam": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-generic-nodebug": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-man": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-minimal": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kyua": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libjail.so.1",
+    "libm.so.5",
+    "libprivatesqlite3.so.0",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-lib9p": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcap_grp.so.1",
+    "libcap_pwd.so.1",
+    "libcasper.so.1",
+    "libsbuf.so.6"
+   ],
+   "shlibs_provided": [
+    "libprivate9p.so.1"
+   ]
+  },
+  "FreeBSD-lib9p-dev": {
+   "deps": [
+    "FreeBSD-lib9p"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcap_grp.so.1",
+    "libcap_pwd.so.1",
+    "libcasper.so.1",
+    "libsbuf.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libarchive": {
+   "deps": [],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libbz2.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "liblzma.so.5",
+    "libprivatezstd.so.5",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libarchive.so.7"
+   ]
+  },
+  "FreeBSD-libarchive-dev": {
+   "deps": [
+    "FreeBSD-libarchive"
+   ],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libbz2.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "liblzma.so.5",
+    "libprivatezstd.so.5",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libbegemot": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libbegemot.so.4"
+   ]
+  },
+  "FreeBSD-libbegemot-dev": {
+   "deps": [
+    "FreeBSD-libbegemot"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libblocksruntime": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libBlocksRuntime.so.0"
+   ]
+  },
+  "FreeBSD-libblocksruntime-dev": {
+   "deps": [
+    "FreeBSD-libblocksruntime"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libbsdstat": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libprivatebsdstat.so.1"
+   ]
+  },
+  "FreeBSD-libbsdstat-dev": {
+   "deps": [
+    "FreeBSD-libbsdstat"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libcasper": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libnv.so.1"
+   ],
+   "shlibs_provided": [
+    "libcap_dns.so.2",
+    "libcap_fileargs.so.1",
+    "libcap_grp.so.1",
+    "libcap_net.so.1",
+    "libcap_netdb.so.1",
+    "libcap_pwd.so.1",
+    "libcap_sysctl.so.2",
+    "libcap_syslog.so.1",
+    "libcasper.so.1"
+   ]
+  },
+  "FreeBSD-libcasper-dev": {
+   "deps": [
+    "FreeBSD-libcasper"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libnv.so.1"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libcompat-dev": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libcompiler_rt-dev": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libcuse": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libcuse.so.1"
+   ]
+  },
+  "FreeBSD-libcuse-dev": {
+   "deps": [
+    "FreeBSD-libcuse"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libdwarf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libelf.so.2",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libdwarf.so.4"
+   ]
+  },
+  "FreeBSD-libdwarf-dev": {
+   "deps": [
+    "FreeBSD-libdwarf"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libelf.so.2",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libevent1": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libprivateevent1.so.1"
+   ]
+  },
+  "FreeBSD-libevent1-dev": {
+   "deps": [
+    "FreeBSD-libevent1"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libexecinfo": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libelf.so.2",
+    "libgcc_s.so.1"
+   ],
+   "shlibs_provided": [
+    "libexecinfo.so.1"
+   ]
+  },
+  "FreeBSD-libexecinfo-dev": {
+   "deps": [
+    "FreeBSD-libexecinfo"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libelf.so.2",
+    "libgcc_s.so.1"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libipt": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libipt.so.0"
+   ]
+  },
+  "FreeBSD-libipt-dev": {
+   "deps": [
+    "FreeBSD-libipt"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libldns": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": [
+    "libprivateldns.so.5"
+   ]
+  },
+  "FreeBSD-libldns-dev": {
+   "deps": [
+    "FreeBSD-libldns"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libmagic": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libmagic.so.4"
+   ]
+  },
+  "FreeBSD-libmagic-dev": {
+   "deps": [
+    "FreeBSD-libmagic"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libmilter": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libmilter.so.6"
+   ]
+  },
+  "FreeBSD-libmilter-dev": {
+   "deps": [
+    "FreeBSD-libmilter"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libpathconv": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libpathconv.so.1"
+   ]
+  },
+  "FreeBSD-libpathconv-dev": {
+   "deps": [
+    "FreeBSD-libpathconv"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-librpcsec_gss": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgssapi_krb5.so.122"
+   ],
+   "shlibs_provided": [
+    "librpcsec_gss.so.1"
+   ]
+  },
+  "FreeBSD-librpcsec_gss-dev": {
+   "deps": [
+    "FreeBSD-librpcsec_gss"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libgssapi_krb5.so.122"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-librss": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "librss.so.1"
+   ]
+  },
+  "FreeBSD-librss-dev": {
+   "deps": [
+    "FreeBSD-librss"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libsqlite3": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libprivatesqlite3.so.0"
+   ]
+  },
+  "FreeBSD-libsqlite3-dev": {
+   "deps": [
+    "FreeBSD-libsqlite3"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libthread_db": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libthread_db.so.3"
+   ]
+  },
+  "FreeBSD-libthread_db-dev": {
+   "deps": [
+    "FreeBSD-libthread_db"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libucl": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libm.so.5"
+   ],
+   "shlibs_provided": [
+    "libprivateucl.so.1"
+   ]
+  },
+  "FreeBSD-libucl-dev": {
+   "deps": [
+    "FreeBSD-libucl"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libm.so.5"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libvgl": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libvgl.so.6"
+   ]
+  },
+  "FreeBSD-libvgl-dev": {
+   "deps": [
+    "FreeBSD-libvgl"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libvmmapi": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": [
+    "libvmmapi.so.7"
+   ]
+  },
+  "FreeBSD-libvmmapi-dev": {
+   "deps": [
+    "FreeBSD-libvmmapi"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-libyaml": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libprivateyaml.so.1"
+   ]
+  },
+  "FreeBSD-libyaml-dev": {
+   "deps": [
+    "FreeBSD-libyaml"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-lld": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libexecinfo.so.1",
+    "libm.so.5",
+    "libprivatellvm.so.21",
+    "libprivatezstd.so.5",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-lldb": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libedit.so.8",
+    "libexecinfo.so.1",
+    "libkvm.so.7",
+    "liblzma.so.5",
+    "libm.so.5",
+    "libncursesw.so.9",
+    "libpanelw.so.6",
+    "libprivateclang.so.21",
+    "libprivatellvm.so.21",
+    "libprivatezstd.so.5",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libprivatelldb.so.21"
+   ]
+  },
+  "FreeBSD-local-unbound": {
+   "deps": [
+    "FreeBSD-resolvconf"
+   ],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35",
+    "libthr.so.3",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": [
+    "libprivateunbound.so.5"
+   ]
+  },
+  "FreeBSD-local-unbound-dev": {
+   "deps": [
+    "FreeBSD-local-unbound"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-locales": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-lp": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libedit.so.8"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-mandoc": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-mlx-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-mtree": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-natd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libalias.so.7",
+    "libalias_dummy.so",
+    "libalias_ftp.so",
+    "libalias_irc.so",
+    "libalias_nbt.so",
+    "libalias_pptp.so",
+    "libalias_skinny.so",
+    "libalias_smedia.so"
+   ]
+  },
+  "FreeBSD-natd-dev": {
+   "deps": [
+    "FreeBSD-natd"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ncurses": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ncurses-dev": {
+   "deps": [
+    "FreeBSD-ncurses"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libncursesw.so.9",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ncurses-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libformw.so.6",
+    "libmenuw.so.6",
+    "libncursesw.so.9",
+    "libpanelw.so.6",
+    "libtinfow.so.9"
+   ]
+  },
+  "FreeBSD-netmap": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libnetmap.so.5"
+   ]
+  },
+  "FreeBSD-netmap-dev": {
+   "deps": [
+    "FreeBSD-netmap"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-newsyslog": {
+   "deps": [
+    "FreeBSD-bzip2"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libsbuf.so.6",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-nfs": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libdevstat.so.7",
+    "librpcsvc.so.5",
+    "libutil.so.10",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ntp": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libedit.so.8",
+    "libm.so.5",
+    "libmd.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-nuageinit": {
+   "deps": [
+    "FreeBSD-flua"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-nvme-tools": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libnv.so.1",
+    "libsbuf.so.6",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-openssl": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-openssl-dev": {
+   "deps": [
+    "FreeBSD-openssl"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-openssl-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libcrypto.so.35",
+    "libssl.so.35"
+   ]
+  },
+  "FreeBSD-pam": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypt.so.5",
+    "libpam.so.6",
+    "libradius.so.4",
+    "libtacplus.so.5",
+    "libutil.so.10",
+    "libypclnt.so.4"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pam-dev": {
+   "deps": [
+    "FreeBSD-pam"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pam-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libpam.so.6"
+   ]
+  },
+  "FreeBSD-periodic": {
+   "deps": [
+    "FreeBSD-cron",
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libm.so.5",
+    "libmd.so.7",
+    "libnv.so.1",
+    "libpcap.so.8",
+    "libprivateevent1.so.1",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pf-dev": {
+   "deps": [
+    "FreeBSD-pf"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pkg-bootstrap": {
+   "deps": [],
+   "shlibs_required": [
+    "libarchive.so.7",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libfetch.so.6",
+    "libjail.so.1",
+    "libmd.so.7",
+    "libprivateucl.so.1",
+    "libssl.so.35",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-pkgconf": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libprivatepkgconf.so.5"
+   ]
+  },
+  "FreeBSD-pmc": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libdwarf.so.4",
+    "libelf.so.2",
+    "libgcc_s.so.1",
+    "libkvm.so.7",
+    "libm.so.5",
+    "libncursesw.so.9",
+    "libtinfow.so.9",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": [
+    "libpmc.so.5"
+   ]
+  },
+  "FreeBSD-pmc-dev": {
+   "deps": [
+    "FreeBSD-pmc"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-powerd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ppp": {
+   "deps": [],
+   "shlibs_required": [
+    "libalias.so.7",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libedit.so.8",
+    "libmd.so.7",
+    "libnetgraph.so.4",
+    "libpam.so.6",
+    "libradius.so.4",
+    "libthr.so.3",
+    "libutil.so.10",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-quotacheck": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libufs.so.8",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rc": {
+   "deps": [
+    "FreeBSD-mtree",
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rcmds": {
+   "deps": [
+    "FreeBSD-utilities"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libdevstat.so.7",
+    "librpcsvc.so.5",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rdma": {
+   "deps": [],
+   "shlibs_required": [
+    "libbnxtre.so.1",
+    "libc.so.7",
+    "libcxgb4.so.1",
+    "libibverbs.so.1",
+    "libirdma.so.1",
+    "libmlx4.so.1",
+    "libmlx5.so.1",
+    "librdmacm.so.1",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rdma-dev": {
+   "deps": [
+    "FreeBSD-rdma"
+   ],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libibmad.so.5",
+    "libibumad.so.1",
+    "libibverbs.so.1",
+    "libm.so.5",
+    "libosmcomp.so.3",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rdma-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc++.so.1",
+    "libc.so.7",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libbnxtre.so.1",
+    "libcxgb4.so.1",
+    "libibcm.so.1",
+    "libibmad.so.5",
+    "libibnetdisc.so.5",
+    "libibumad.so.1",
+    "libibverbs.so.1",
+    "libirdma.so.1",
+    "libmlx4.so.1",
+    "libmlx5.so.1",
+    "libopensm.so.5",
+    "libosmcomp.so.3",
+    "libosmvendor.so.4",
+    "librdmacm.so.1"
+   ]
+  },
+  "FreeBSD-rescue": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-resolvconf": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-rip": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-runtime": {
+   "deps": [],
+   "shlibs_required": [
+    "libarchive.so.7",
+    "libbsm.so.3",
+    "libc.so.7",
+    "libcap_dns.so.2",
+    "libcap_fileargs.so.1",
+    "libcap_syslog.so.1",
+    "libcasper.so.1",
+    "libcrypto.so.35",
+    "libm.so.5",
+    "libpam.so.6",
+    "libprivatezstd.so.5",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "lib80211.so.1",
+    "libbsdxml.so.4",
+    "libcam.so.7",
+    "libcrypt.so.5",
+    "libedit.so.8",
+    "libelf.so.2",
+    "libgeom.so.5",
+    "libipsec.so.4",
+    "libjail.so.1",
+    "libkiconv.so.4",
+    "libkvm.so.7",
+    "libmd.so.7",
+    "libnv.so.1",
+    "libprivatekldelf.so.5",
+    "libregex.so.1",
+    "librpcsvc.so.5",
+    "libsbuf.so.6",
+    "libstdthreads.so.0",
+    "libutil.so.10",
+    "libuvmem.so.1",
+    "libxo.so.0"
+   ]
+  },
+  "FreeBSD-runtime-dev": {
+   "deps": [
+    "FreeBSD-runtime"
+   ],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libc.so.7",
+    "libelf.so.2",
+    "libsbuf.so.6",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-sendmail": {
+   "deps": [
+    "FreeBSD-bmake"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libssl.so.35",
+    "libutil.so.10",
+    "libwrap.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-base": {
+   "deps": [
+    "FreeBSD-set-devel",
+    "FreeBSD-set-minimal",
+    "FreeBSD-set-optional"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-base-jail": {
+   "deps": [
+    "FreeBSD-set-devel",
+    "FreeBSD-set-minimal-jail",
+    "FreeBSD-set-optional-jail"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-devel": {
+   "deps": [
+    "FreeBSD-atf-dev",
+    "FreeBSD-audit-dev",
+    "FreeBSD-blocklist-dev",
+    "FreeBSD-bluetooth-dev",
+    "FreeBSD-bmake",
+    "FreeBSD-bootloader-dev",
+    "FreeBSD-bsnmp-dev",
+    "FreeBSD-bzip2-dev",
+    "FreeBSD-clang",
+    "FreeBSD-clang-dev",
+    "FreeBSD-clibs-dev",
+    "FreeBSD-ctf",
+    "FreeBSD-ctf-dev",
+    "FreeBSD-ctf-lib",
+    "FreeBSD-devmatch-dev",
+    "FreeBSD-dtrace-dev",
+    "FreeBSD-efi-tools-dev",
+    "FreeBSD-fetch-dev",
+    "FreeBSD-flua-dev",
+    "FreeBSD-googletest-dev",
+    "FreeBSD-kerberos-dev",
+    "FreeBSD-kyua",
+    "FreeBSD-lib9p-dev",
+    "FreeBSD-libarchive-dev",
+    "FreeBSD-libbegemot-dev",
+    "FreeBSD-libblocksruntime-dev",
+    "FreeBSD-libbsdstat-dev",
+    "FreeBSD-libcasper-dev",
+    "FreeBSD-libcompat-dev",
+    "FreeBSD-libcompiler_rt-dev",
+    "FreeBSD-libcuse-dev",
+    "FreeBSD-libdwarf-dev",
+    "FreeBSD-libevent1-dev",
+    "FreeBSD-libexecinfo-dev",
+    "FreeBSD-libipt-dev",
+    "FreeBSD-libldns-dev",
+    "FreeBSD-libmagic-dev",
+    "FreeBSD-libmilter-dev",
+    "FreeBSD-libpathconv-dev",
+    "FreeBSD-librpcsec_gss-dev",
+    "FreeBSD-librss-dev",
+    "FreeBSD-libsqlite3-dev",
+    "FreeBSD-libthread_db-dev",
+    "FreeBSD-libucl-dev",
+    "FreeBSD-libvgl-dev",
+    "FreeBSD-libvmmapi-dev",
+    "FreeBSD-libyaml-dev",
+    "FreeBSD-lld",
+    "FreeBSD-lldb",
+    "FreeBSD-local-unbound-dev",
+    "FreeBSD-mtree",
+    "FreeBSD-natd-dev",
+    "FreeBSD-ncurses-dev",
+    "FreeBSD-netmap-dev",
+    "FreeBSD-openssl-dev",
+    "FreeBSD-pam-dev",
+    "FreeBSD-pf-dev",
+    "FreeBSD-pkgconf",
+    "FreeBSD-pmc-dev",
+    "FreeBSD-rdma-dev",
+    "FreeBSD-runtime-dev",
+    "FreeBSD-smbutils-dev",
+    "FreeBSD-sound-dev",
+    "FreeBSD-ssh-dev",
+    "FreeBSD-tcpd-dev",
+    "FreeBSD-toolchain",
+    "FreeBSD-toolchain-dev",
+    "FreeBSD-ufs-dev",
+    "FreeBSD-utilities-dev",
+    "FreeBSD-xz-dev",
+    "FreeBSD-yp-dev",
+    "FreeBSD-zfs-dev",
+    "FreeBSD-zlib-dev",
+    "FreeBSD-zstd-dev"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-kernels": {
+   "deps": [
+    "FreeBSD-kernel-generic",
+    "FreeBSD-kernel-generic-mmccam",
+    "FreeBSD-kernel-generic-nodebug",
+    "FreeBSD-kernel-minimal"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-minimal": {
+   "deps": [
+    "FreeBSD-at",
+    "FreeBSD-bootloader",
+    "FreeBSD-bzip2",
+    "FreeBSD-bzip2-lib",
+    "FreeBSD-caroot",
+    "FreeBSD-certctl",
+    "FreeBSD-clibs",
+    "FreeBSD-cron",
+    "FreeBSD-devd",
+    "FreeBSD-devmatch",
+    "FreeBSD-dhclient",
+    "FreeBSD-efi-tools",
+    "FreeBSD-fetch",
+    "FreeBSD-firmware-iwm",
+    "FreeBSD-fwget",
+    "FreeBSD-geom",
+    "FreeBSD-hyperv-tools",
+    "FreeBSD-kernel-man",
+    "FreeBSD-locales",
+    "FreeBSD-mandoc",
+    "FreeBSD-ncurses",
+    "FreeBSD-ncurses-lib",
+    "FreeBSD-newsyslog",
+    "FreeBSD-nuageinit",
+    "FreeBSD-pam",
+    "FreeBSD-pam-lib",
+    "FreeBSD-periodic",
+    "FreeBSD-pkg-bootstrap",
+    "FreeBSD-powerd",
+    "FreeBSD-ppp",
+    "FreeBSD-rc",
+    "FreeBSD-rescue",
+    "FreeBSD-resolvconf",
+    "FreeBSD-runtime",
+    "FreeBSD-syslogd",
+    "FreeBSD-ufs",
+    "FreeBSD-ufs-lib",
+    "FreeBSD-utilities",
+    "FreeBSD-vi",
+    "FreeBSD-vt-data",
+    "FreeBSD-wpa",
+    "FreeBSD-xz",
+    "FreeBSD-xz-lib",
+    "FreeBSD-zfs",
+    "FreeBSD-zfs-lib",
+    "FreeBSD-zlib",
+    "FreeBSD-zoneinfo",
+    "FreeBSD-zstd",
+    "FreeBSD-zstd-lib"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-minimal-jail": {
+   "deps": [
+    "FreeBSD-at",
+    "FreeBSD-bzip2",
+    "FreeBSD-bzip2-lib",
+    "FreeBSD-caroot",
+    "FreeBSD-certctl",
+    "FreeBSD-clibs",
+    "FreeBSD-cron",
+    "FreeBSD-devd",
+    "FreeBSD-dhclient",
+    "FreeBSD-fetch",
+    "FreeBSD-kernel-man",
+    "FreeBSD-locales",
+    "FreeBSD-mandoc",
+    "FreeBSD-ncurses",
+    "FreeBSD-ncurses-lib",
+    "FreeBSD-newsyslog",
+    "FreeBSD-pam",
+    "FreeBSD-pam-lib",
+    "FreeBSD-periodic",
+    "FreeBSD-pkg-bootstrap",
+    "FreeBSD-rc",
+    "FreeBSD-runtime",
+    "FreeBSD-syslogd",
+    "FreeBSD-utilities",
+    "FreeBSD-vi",
+    "FreeBSD-xz",
+    "FreeBSD-xz-lib",
+    "FreeBSD-zlib",
+    "FreeBSD-zoneinfo",
+    "FreeBSD-zstd",
+    "FreeBSD-zstd-lib"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-optional": {
+   "deps": [
+    "FreeBSD-acct",
+    "FreeBSD-acpi",
+    "FreeBSD-apm",
+    "FreeBSD-atf",
+    "FreeBSD-atf-lib",
+    "FreeBSD-audit",
+    "FreeBSD-audit-lib",
+    "FreeBSD-autofs",
+    "FreeBSD-bhyve",
+    "FreeBSD-blocklist",
+    "FreeBSD-blocklist-lib",
+    "FreeBSD-bluetooth",
+    "FreeBSD-bluetooth-lib",
+    "FreeBSD-bsdconfig",
+    "FreeBSD-bsdinstall",
+    "FreeBSD-bsnmp",
+    "FreeBSD-ccdconfig",
+    "FreeBSD-console-tools",
+    "FreeBSD-csh",
+    "FreeBSD-ctl",
+    "FreeBSD-cxgbe-tools",
+    "FreeBSD-dma",
+    "FreeBSD-dtrace",
+    "FreeBSD-dwatch",
+    "FreeBSD-ee",
+    "FreeBSD-examples",
+    "FreeBSD-fd",
+    "FreeBSD-flua",
+    "FreeBSD-ftp",
+    "FreeBSD-games",
+    "FreeBSD-ggate",
+    "FreeBSD-googletest",
+    "FreeBSD-gssd",
+    "FreeBSD-hast",
+    "FreeBSD-hostapd",
+    "FreeBSD-inetd",
+    "FreeBSD-ipf",
+    "FreeBSD-ipfw",
+    "FreeBSD-iscsi",
+    "FreeBSD-jail",
+    "FreeBSD-kerberos",
+    "FreeBSD-kerberos-kdc",
+    "FreeBSD-kerberos-lib",
+    "FreeBSD-lib9p",
+    "FreeBSD-libarchive",
+    "FreeBSD-libbegemot",
+    "FreeBSD-libblocksruntime",
+    "FreeBSD-libbsdstat",
+    "FreeBSD-libcasper",
+    "FreeBSD-libcuse",
+    "FreeBSD-libdwarf",
+    "FreeBSD-libevent1",
+    "FreeBSD-libexecinfo",
+    "FreeBSD-libipt",
+    "FreeBSD-libldns",
+    "FreeBSD-libmagic",
+    "FreeBSD-libmilter",
+    "FreeBSD-libpathconv",
+    "FreeBSD-librpcsec_gss",
+    "FreeBSD-librss",
+    "FreeBSD-libsqlite3",
+    "FreeBSD-libthread_db",
+    "FreeBSD-libucl",
+    "FreeBSD-libvgl",
+    "FreeBSD-libvmmapi",
+    "FreeBSD-libyaml",
+    "FreeBSD-local-unbound",
+    "FreeBSD-lp",
+    "FreeBSD-mlx-tools",
+    "FreeBSD-natd",
+    "FreeBSD-netmap",
+    "FreeBSD-nfs",
+    "FreeBSD-ntp",
+    "FreeBSD-nvme-tools",
+    "FreeBSD-openssl",
+    "FreeBSD-openssl-lib",
+    "FreeBSD-pf",
+    "FreeBSD-pmc",
+    "FreeBSD-quotacheck",
+    "FreeBSD-rcmds",
+    "FreeBSD-rdma",
+    "FreeBSD-rdma-lib",
+    "FreeBSD-rip",
+    "FreeBSD-sendmail",
+    "FreeBSD-set-minimal",
+    "FreeBSD-smart",
+    "FreeBSD-smart-dbg",
+    "FreeBSD-smbutils",
+    "FreeBSD-sound",
+    "FreeBSD-ssh",
+    "FreeBSD-syscons-data",
+    "FreeBSD-tcpd",
+    "FreeBSD-telnet",
+    "FreeBSD-yp",
+    "FreeBSD-yp-lib"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-set-optional-jail": {
+   "deps": [
+    "FreeBSD-acct",
+    "FreeBSD-atf",
+    "FreeBSD-atf-lib",
+    "FreeBSD-audit",
+    "FreeBSD-audit-lib",
+    "FreeBSD-autofs",
+    "FreeBSD-bhyve",
+    "FreeBSD-blocklist",
+    "FreeBSD-blocklist-lib",
+    "FreeBSD-bsdconfig",
+    "FreeBSD-bsdinstall",
+    "FreeBSD-bsnmp",
+    "FreeBSD-csh",
+    "FreeBSD-dma",
+    "FreeBSD-ee",
+    "FreeBSD-examples",
+    "FreeBSD-flua",
+    "FreeBSD-ftp",
+    "FreeBSD-games",
+    "FreeBSD-googletest",
+    "FreeBSD-gssd",
+    "FreeBSD-inetd",
+    "FreeBSD-ipf",
+    "FreeBSD-ipfw",
+    "FreeBSD-jail",
+    "FreeBSD-kerberos",
+    "FreeBSD-kerberos-kdc",
+    "FreeBSD-kerberos-lib",
+    "FreeBSD-lib9p",
+    "FreeBSD-libarchive",
+    "FreeBSD-libbegemot",
+    "FreeBSD-libblocksruntime",
+    "FreeBSD-libbsdstat",
+    "FreeBSD-libcasper",
+    "FreeBSD-libcuse",
+    "FreeBSD-libdwarf",
+    "FreeBSD-libevent1",
+    "FreeBSD-libexecinfo",
+    "FreeBSD-libipt",
+    "FreeBSD-libldns",
+    "FreeBSD-libmagic",
+    "FreeBSD-libmilter",
+    "FreeBSD-libpathconv",
+    "FreeBSD-librpcsec_gss",
+    "FreeBSD-librss",
+    "FreeBSD-libsqlite3",
+    "FreeBSD-libthread_db",
+    "FreeBSD-libucl",
+    "FreeBSD-libvgl",
+    "FreeBSD-libvmmapi",
+    "FreeBSD-libyaml",
+    "FreeBSD-local-unbound",
+    "FreeBSD-lp",
+    "FreeBSD-natd",
+    "FreeBSD-netmap",
+    "FreeBSD-nfs",
+    "FreeBSD-ntp",
+    "FreeBSD-openssl",
+    "FreeBSD-openssl-lib",
+    "FreeBSD-pf",
+    "FreeBSD-pmc",
+    "FreeBSD-quotacheck",
+    "FreeBSD-rcmds",
+    "FreeBSD-rdma",
+    "FreeBSD-rdma-lib",
+    "FreeBSD-rip",
+    "FreeBSD-sendmail",
+    "FreeBSD-set-minimal-jail",
+    "FreeBSD-smart",
+    "FreeBSD-smart-dbg",
+    "FreeBSD-ssh",
+    "FreeBSD-tcpd",
+    "FreeBSD-telnet",
+    "FreeBSD-yp",
+    "FreeBSD-yp-lib"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-smart": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcam.so.7",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-smbutils": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libkiconv.so.4",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": [
+    "libsmb.so.4"
+   ]
+  },
+  "FreeBSD-smbutils-dev": {
+   "deps": [
+    "FreeBSD-smbutils"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libkiconv.so.4"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-sound": {
+   "deps": [
+    "FreeBSD-bsdconfig"
+   ],
+   "shlibs_required": [
+    "libbluetooth.so.4",
+    "libc.so.7",
+    "libcuse.so.1",
+    "libm.so.5",
+    "libnv.so.1",
+    "libsbuf.so.6",
+    "libsdp.so.4",
+    "libthr.so.3",
+    "libxo.so.0"
+   ],
+   "shlibs_provided": [
+    "libmixer.so.5",
+    "libprivatesamplerate.so.5"
+   ]
+  },
+  "FreeBSD-sound-dev": {
+   "deps": [
+    "FreeBSD-sound"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ssh": {
+   "deps": [],
+   "shlibs_required": [
+    "libblocklist.so.0",
+    "libbsm.so.3",
+    "libc.so.7",
+    "libcrypt.so.5",
+    "libcrypto.so.35",
+    "libedit.so.8",
+    "libgssapi_krb5.so.122",
+    "libkrb5.so.122",
+    "libpam.so.6",
+    "libprivateldns.so.5",
+    "libutil.so.10",
+    "libwrap.so.6",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libprivatecbor.so.5",
+    "libprivatefido2.so.5",
+    "libprivatessh.so.5"
+   ]
+  },
+  "FreeBSD-ssh-dev": {
+   "deps": [
+    "FreeBSD-ssh"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypt.so.5",
+    "libcrypto.so.35",
+    "libprivateldns.so.5",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-syscons-data": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-syslogd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcap_net.so.1",
+    "libcasper.so.1",
+    "libnv.so.1",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-tcpd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libwrap.so.6"
+   ]
+  },
+  "FreeBSD-tcpd-dev": {
+   "deps": [
+    "FreeBSD-tcpd"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-telnet": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libipsec.so.4",
+    "libmp.so.7",
+    "libpam.so.6",
+    "libtinfow.so.9"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-toolchain": {
+   "deps": [
+    "FreeBSD-clang"
+   ],
+   "shlibs_required": [
+    "libarchive.so.7",
+    "libc++.so.1",
+    "libc.so.7",
+    "libcap_fileargs.so.1",
+    "libcasper.so.1",
+    "libcxxrt.so.1",
+    "libelf.so.2",
+    "libexecinfo.so.1",
+    "libgcc_s.so.1",
+    "libm.so.5",
+    "libprivatellvm.so.21",
+    "libprivatezstd.so.5",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-toolchain-dev": {
+   "deps": [
+    "FreeBSD-toolchain"
+   ],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ufs": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libedit.so.8",
+    "libufs.so.8",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ufs-dev": {
+   "deps": [
+    "FreeBSD-ufs"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-ufs-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libufs.so.8"
+   ]
+  },
+  "FreeBSD-utilities": {
+   "deps": [],
+   "shlibs_required": [
+    "libarchive.so.7",
+    "libblocklist.so.0",
+    "libbnxtre.so.1",
+    "libbsdxml.so.4",
+    "libbsm.so.3",
+    "libbz2.so.4",
+    "libc++.so.1",
+    "libc.so.7",
+    "libcam.so.7",
+    "libcap_dns.so.2",
+    "libcap_fileargs.so.1",
+    "libcap_grp.so.1",
+    "libcap_net.so.1",
+    "libcap_netdb.so.1",
+    "libcap_pwd.so.1",
+    "libcap_sysctl.so.2",
+    "libcap_syslog.so.1",
+    "libcasper.so.1",
+    "libcrypt.so.5",
+    "libcrypto.so.35",
+    "libcxxrt.so.1",
+    "libedit.so.8",
+    "libelf.so.2",
+    "libgcc_s.so.1",
+    "libgeom.so.5",
+    "libibmad.so.5",
+    "libibumad.so.1",
+    "libibverbs.so.1",
+    "libipsec.so.4",
+    "libjail.so.1",
+    "libkvm.so.7",
+    "liblzma.so.5",
+    "libm.so.5",
+    "libmagic.so.4",
+    "libmd.so.7",
+    "libmlx5.so.1",
+    "libncursesw.so.9",
+    "libnv.so.1",
+    "libnvpair.so.2",
+    "libosmcomp.so.3",
+    "libpam.so.6",
+    "libprivatebsdstat.so.1",
+    "libprivateldns.so.5",
+    "libprivateucl.so.1",
+    "libprivatezstd.so.5",
+    "librpcsvc.so.5",
+    "librt.so.1",
+    "libsbuf.so.6",
+    "libspl.so.2",
+    "libssl.so.35",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libufs.so.8",
+    "libutil.so.10",
+    "libwrap.so.6",
+    "libxo.so.0",
+    "libypclnt.so.4",
+    "libz.so.6",
+    "libzfs.so.4"
+   ],
+   "shlibs_provided": [
+    "libbsdconf.so.1",
+    "libcalendar.so.5",
+    "libdevctl.so.5",
+    "libdevstat.so.7",
+    "libgpio.so.0",
+    "libicp_rescue.so.3",
+    "libmemstat.so.3",
+    "libmp.so.7",
+    "libmt.so.5",
+    "libnetgraph.so.4",
+    "libomp.so",
+    "libpcap.so.8",
+    "libpjdlog.so.0",
+    "libprivatebsddialog.so.0",
+    "libprivatedevdctl.so.0",
+    "libproc.so.5",
+    "libprocstat.so.1",
+    "libradius.so.4",
+    "librtld_db.so.2",
+    "libstats.so.0",
+    "libstdbuf.so.1",
+    "libsysdecode.so.5",
+    "libtacplus.so.5",
+    "libugidfw.so.5",
+    "libulog.so.0",
+    "libusb.so.4",
+    "libusbhid.so.4"
+   ]
+  },
+  "FreeBSD-utilities-dev": {
+   "deps": [
+    "FreeBSD-utilities"
+   ],
+   "shlibs_required": [
+    "libbnxtre.so.1",
+    "libbsdxml.so.4",
+    "libc++.so.1",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libcxxrt.so.1",
+    "libelf.so.2",
+    "libgcc_s.so.1",
+    "libibverbs.so.1",
+    "libkvm.so.7",
+    "libm.so.5",
+    "libmd.so.7",
+    "libmlx5.so.1",
+    "libncursesw.so.9",
+    "libpam.so.6",
+    "libprocstat.so.1",
+    "librtld_db.so.2",
+    "libsbuf.so.6",
+    "libthr.so.3",
+    "libtinfow.so.9",
+    "libutil.so.10",
+    "libz.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-vi": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libncursesw.so.9",
+    "libtinfow.so.9",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-vt-data": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-wpa": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libpcap.so.8",
+    "libssl.so.35",
+    "libutil.so.10"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-xz": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "liblzma.so.5"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-xz-dev": {
+   "deps": [
+    "FreeBSD-xz"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-xz-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libmd.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "liblzma.so.5"
+   ]
+  },
+  "FreeBSD-yp": {
+   "deps": [
+    "FreeBSD-bmake"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libcrypt.so.5",
+    "libprivateevent1.so.1",
+    "librpcsvc.so.5",
+    "libutil.so.10",
+    "libwrap.so.6"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-yp-dev": {
+   "deps": [
+    "FreeBSD-yp"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-yp-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libypclnt.so.4"
+   ]
+  },
+  "FreeBSD-zfs": {
+   "deps": [],
+   "shlibs_required": [
+    "libavl.so.2",
+    "libbe.so.1",
+    "libbsdxml.so.4",
+    "libc++.so.1",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libcxxrt.so.1",
+    "libgcc_s.so.1",
+    "libgeom.so.5",
+    "libicp.so.3",
+    "libjail.so.1",
+    "libm.so.5",
+    "libnvpair.so.2",
+    "libpam.so.6",
+    "libprivatedevdctl.so.0",
+    "libsbuf.so.6",
+    "libspl.so.2",
+    "libthr.so.3",
+    "libumem.so.2",
+    "libutil.so.10",
+    "libzdb.so.2",
+    "libzfs.so.4",
+    "libzfs_core.so.2",
+    "libzfsbootenv.so.1",
+    "libzpool.so.2",
+    "libzutil.so.2"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zfs-dev": {
+   "deps": [
+    "FreeBSD-zfs"
+   ],
+   "shlibs_required": [
+    "libavl.so.2",
+    "libbsdxml.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libgeom.so.5",
+    "libicp.so.3",
+    "libm.so.5",
+    "libmd.so.7",
+    "libnvpair.so.2",
+    "librt.so.1",
+    "libspl.so.2",
+    "libthr.so.3",
+    "libumem.so.2",
+    "libutil.so.10",
+    "libz.so.6",
+    "libzfs.so.4",
+    "libzfs_core.so.2",
+    "libzfsbootenv.so.1",
+    "libzutil.so.2"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zfs-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libbsdxml.so.4",
+    "libc.so.7",
+    "libcrypto.so.35",
+    "libgeom.so.5",
+    "libm.so.5",
+    "libmd.so.7",
+    "librt.so.1",
+    "libthr.so.3",
+    "libutil.so.10",
+    "libz.so.6"
+   ],
+   "shlibs_provided": [
+    "libavl.so.2",
+    "libbe.so.1",
+    "libicp.so.3",
+    "libnvpair.so.2",
+    "libspl.so.2",
+    "libumem.so.2",
+    "libzdb.so.2",
+    "libzfs.so.4",
+    "libzfs_core.so.2",
+    "libzfsbootenv.so.1",
+    "libzpool.so.2",
+    "libzutil.so.2"
+   ]
+  },
+  "FreeBSD-zlib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": [
+    "libz.so.6"
+   ]
+  },
+  "FreeBSD-zlib-dev": {
+   "deps": [
+    "FreeBSD-zlib"
+   ],
+   "shlibs_required": [
+    "libc.so.7"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zoneinfo": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zstd": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libprivatezstd.so.5"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zstd-dev": {
+   "deps": [
+    "FreeBSD-zstd"
+   ],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": []
+  },
+  "FreeBSD-zstd-lib": {
+   "deps": [],
+   "shlibs_required": [
+    "libc.so.7",
+    "libthr.so.3"
+   ],
+   "shlibs_provided": [
+    "libprivatezstd.so.5"
+   ]
+  }
+ }
+}
