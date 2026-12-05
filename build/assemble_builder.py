@@ -145,7 +145,8 @@ def partition(image: Path, number: int) -> tuple[int, int]:
     return first, last - first + 1
 
 
-# Ubuntu's makefs overflows a 32-bit offset on images over 2 GiB, so it sizes the image to the content (plus 15% free)
+# Ubuntu's makefs writes the superblock at the UFS1 offset even for version=2, which FreeBSD's loader rejects, so the root is UFS1.
+# It also overflows a 32-bit offset on images over 2 GiB, so it sizes the image to the content (plus 15% free)
 # and the first boot grows the filesystem to the partition (growfs_enable).
 
 
@@ -167,7 +168,7 @@ def disk(root: Path, work: Path, output: Path) -> Path:
     run(["mkfs.vfat", "-F", "32", "-n", "EFISYS", esp])
     run(["mmd", "-i", esp, "::EFI", "::EFI/BOOT"])
     run(["mcopy", "-i", esp, loader, "::EFI/BOOT/BOOTX64.EFI"])
-    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=2", "-b", "15%", "-f", "15%", root_sectors, root])
+    run(["makefs", "-t", "ffs", "-B", "little", "-o", "version=1", "-b", "15%", "-f", "15%", root_sectors, root])
     if root_sectors.stat().st_size > sectors_root * 512:
         raise ValueError(f"the root image ({root_sectors.stat().st_size} bytes) does not fit its partition")
     for image, first in ((esp, first_esp), (root_sectors, first_root)):
