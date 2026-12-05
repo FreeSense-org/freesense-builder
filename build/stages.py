@@ -22,6 +22,7 @@ import threading
 import time
 
 import layers
+import line as release_line
 import packages
 import pinset
 import repack
@@ -29,10 +30,11 @@ import source
 
 BUILD = Path(__file__).resolve().parent
 GUEST = BUILD / "guest"
-PUBLIC_KEY = BUILD.parent / "keys/freesense-2.0-pkg.pub"
+LINE = release_line.active()
+PUBLIC_KEY = LINE.path("pub_key_path")
 # The trust root of the update channels, under the names a device reads from /usr/share/keys/freesense (TrustStore).
-TRUST_ROOT = {"root.pub": BUILD.parent / "keys/freesense-2.0-root.pub", "root.json": BUILD.parent / "trust/root.json",
-              "root.json.sig": BUILD.parent / "trust/root.json.sig"}
+TRUST_ROOT = {"root.pub": LINE.path("root_pub_path"), "root.json": LINE.path("root_json_path"),
+              "root.json.sig": LINE.path("root_json_path").with_name("root.json.sig")}
 LABEL = "FREESENSE_INSTALL"
 # Beside the installer's list: first boot from a datasource and both guest agents (each starts only on its own host).
 CLOUD_PACKAGES = ("FreeSense-cloud-init", "FreeSense-pkg-Qemu-Guest-Agent", "FreeSense-pkg-Open-VM-Tools")
@@ -444,7 +446,7 @@ def reusable(context, layer: str, key: str) -> dict | None:
 
 
 def layer_record(layer: str, key: str, members: list[dict], directory: Path, context, extra: dict) -> dict:
-    return {"schema": layers.RECORD_SCHEMA, "layer": layer, "repository": f"FreeSense-{layer}", "key": key,
+    return {"schema": layers.RECORD_SCHEMA, "layer": layer, "repository": LINE.layer(layer).repository, "key": key,
             "base_abi": context.lock["base_abi"], "packages": listing(directory / "All"), "inventory": inventory(members),
             "sources": {"freebsd_commit": context.lock["freebsd_source"]["commit"], "freebsd_version": context.lock["freebsd_base"]["version"],
                         "ports_commit": context.lock["ports_source"]["commit"]}, **extra}
@@ -506,7 +508,7 @@ def repo(context) -> None:
                     if m["name"] in rules["base_abi_required"] or base_abi_dependencies(tool, m["path"], marker)}
         system_record = layer_record("system", system_key, assigned["system"], directory, context,
                                      {"abi_requires": dict(sorted(requires.items())),
-                                      "platform_abi": f"{os.environ.get('FREESENSE_PACKAGE_TRAIN', '2.0')}"})
+                                      "platform_abi": f"{os.environ.get('FREESENSE_PACKAGE_TRAIN', LINE.train)}"})
         write_record(context, "repo-system", system_record)
     # The gate, also for kept layers: a System package built for another Base ABI than the Base layer provides.
     if problems := layers.abi_problems(abi, rules, base_record, system_record):
@@ -547,8 +549,8 @@ def optional_snapshot(context, is_signed: bool) -> str | None:
         return None
     if not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("invalid pkg2 Optional Package snapshot digest")
-    if not is_signed or context.lock["target"] != "amd64" or context.public_key.read_bytes() != PUBLIC_KEY.read_bytes():
-        raise ValueError("a pkg2 snapshot requires signed amd64 media with the pinned FreeSense repository key")
+    if not is_signed or context.lock["target"] != LINE.arch or context.public_key.read_bytes() != PUBLIC_KEY.read_bytes():
+        raise ValueError(f"a pkg2 snapshot requires signed {LINE.arch} media with the pinned FreeSense repository key")
     return digest
 
 
@@ -656,9 +658,8 @@ def cloud_repository(context, target: Path) -> None:
     optional/ below `target`, each from its stage record (the layers from the repo stage, Optional from its own). The
     installer medium's repository has neither cloud-init nor the guest agents."""
     optional_record = record(context, "optional")
-    sources = [("base", context.out / "repo-base/All", record(context, "repo-base")["packages"]),
-               ("system", context.out / "repo-system/All", record(context, "repo-system")["packages"]),
-               ("optional", context.out / "optional/All", optional_record["packages"])]
+    sources = [(name, context.out / f"repo-{name}/All", record(context, f"repo-{name}")["packages"]) for name in LINE.layer_names]
+    sources.append(("optional", context.out / "optional/All", optional_record["packages"]))
     names = []
     for layer, directory, files in sources:
         (target / layer).mkdir(parents=True)

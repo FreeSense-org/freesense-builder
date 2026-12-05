@@ -15,7 +15,6 @@ and runs them. Every download is checked against the pinned catalogue. Nothing i
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import json
 import os
 from pathlib import Path
 import shlex
@@ -27,6 +26,7 @@ import urllib.request
 sys.dont_write_bytecode = True
 BUILD = Path(__file__).resolve().parent
 sys.path.insert(0, str(BUILD))
+import line as release_line  # noqa: E402
 import pinset  # noqa: E402
 import source  # noqa: E402
 
@@ -222,7 +222,7 @@ def main() -> None:
     args = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit("FAIL: run as root (file ownership of the unpacked tree)")
-    lock = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+    lock = release_line.active().lock()
     root = args.work / "root"
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)

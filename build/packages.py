@@ -8,8 +8,10 @@ import json
 from pathlib import Path
 import re
 
-INSTALLER = "freesense/src/usr/local/FreeSense/lib/Installer/PackageInstaller.php"
-PORTS = "freesense-system-ports"
+import line as release_line
+
+INSTALLER = f"{release_line.active().workspace.product}/src/usr/local/FreeSense/lib/Installer/PackageInstaller.php"
+PORTS = release_line.active().workspace.system_ports
 
 
 def installer_packages(text: str) -> list[str]:

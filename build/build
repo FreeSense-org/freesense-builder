@@ -30,7 +30,7 @@ While the VM works, the whole output of the stages is written to <work>/vm/live.
 stage are in out/logs.
 
 --sign-key FILE signs the three repositories of the repo stage (build/sign-repo); without it they stay as they are.
---public-key FILE is the key a signed repository is verified with (default keys/freesense-2.0-pkg.pub).
+--public-key FILE is the key a signed repository is verified with (default: the line's pub_key_path, keys/freesense-2.0-pkg.pub for 2.0).
 --mirror DIR may hold freebsd-src.git, freebsd-ports.git, intel-ipsec-mb.git, packagesite.pkg, distfiles and packages.
 The base packages come from the pinned set (lock.json freebsd_base.set, see build/pinset.py): our R2 mirror first, then
 pkg.freebsd.org base_weekly, each file checked against the pinned catalogue; files placed in DIR under their own names are used first.
@@ -77,7 +77,7 @@ class Context:
         self.cache, self.out, self.state = work / "cache", work / "out", work / "state"
         self.logs = self.out / "logs"
         self.public_key, self.public_key_given = stages.PUBLIC_KEY, False
-        self.lock = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+        self.lock = stages.LINE.lock()
         target = self.lock["targets"].get(self.lock["target"], {})
         if not target.get("enabled"):
             raise ValueError(f"target {self.lock['target']} is not enabled in lock.json")
@@ -144,7 +144,7 @@ class Context:
 def tree_files(workspace: Path) -> list[Path]:
     """What build-packages.sh reads."""
     found = []
-    for folder in ("freesense/src", "freesense-native", packages.PORTS):
+    for folder in (f"{stages.LINE.workspace.product}/src", stages.LINE.workspace.native, packages.PORTS):
         root = workspace / folder
         found += [path for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts
                   and not path.relative_to(root).parts[0] in ("tests", ".github")]
@@ -154,7 +154,7 @@ def tree_files(workspace: Path) -> list[Path]:
 def optional_files(workspace: Path) -> list[Path]:
     """What build/optional reads: the Optional Package ports and the System's, which they depend on."""
     found = []
-    for folder in ("freesense-packages", packages.PORTS):
+    for folder in (stages.LINE.workspace.packages, packages.PORTS):
         root = workspace / folder
         for path in sorted(root.rglob("*")):
             parts = path.relative_to(root).parts
@@ -170,7 +170,7 @@ def stage_inputs(context: Context, stage: str) -> dict:
     installer = context.workspace / packages.INSTALLER
     tree = [COMPONENT / local for local in lock["tree_files"]["add"].values()]
     if stage == "check":
-        files = [BUILD / "build", BUILD / "packages.py", BUILD / "source.py", BUILD / "base-provides.json", installer,
+        files = [BUILD / "build", BUILD / "packages.py", BUILD / "source.py", stages.LINE.base_provides, installer,
                  BUILD / "layers.py", BUILD / "layers.json",
                  *packages.port_files(context.workspace), *source.patch_files(COMPONENT), *tree]
         values = {"lock": lock, "catalogue": source.sha256(context.catalogue())}
@@ -204,7 +204,7 @@ def stage_inputs(context: Context, stage: str) -> dict:
         files = [BUILD / "smoke.py"]
         values = {"iso": stages.record(context, "iso")}
     elif stage == "optional":
-        files = [BUILD / "optional", BUILD / "guest/optional.sh", BUILD / "packages.py", BUILD / "base-provides.json",
+        files = [BUILD / "optional", BUILD / "guest/optional.sh", BUILD / "packages.py", stages.LINE.base_provides,
                  *optional_files(context.workspace)]
         module = stages.optional_module()
         chosen = module.selected(context, context.workspace, module.published(context.workspace))
@@ -286,7 +286,7 @@ def check(context: Context) -> None:
         attempt("patched files outside the kernel", patched_files)
 
     def package_set():
-        base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
+        base = json.loads(stages.LINE.base_provides.read_text(encoding="utf-8"))
         if (base["freebsd_commit"], base["base_catalogue_sha256"]) != (pin["commit"], official["catalogue_sha256"]):
             raise ValueError("base-provides.json was recorded for another pin; run record_base.py on the pinned repository")
         for name, directory in lock["php"]["built_extensions"].items():

@@ -19,6 +19,7 @@ import signal
 import subprocess
 import time
 
+import line as release_line
 import source
 
 GIB = 1024 ** 3
@@ -311,10 +312,10 @@ def sparse(path: Path, size_gib: int) -> Path:
 
 # What goes into the build VM and comes back. The patched source, obj, ports tree and git caches stay inside it.
 RESULTS = ["state", "out", "cache/catalogue", "cache/distfiles"]
-TREE = ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base", "freesense-packages"]
+TREE = list(release_line.active().workspace.tree)
 # Free space on the host, by the stages that run: the image, the VM's disks and the results (twice, in transit).
 NEEDED_GIB = {"base": 25, "cloud": 40, "other": 20}
-PASSED_ON = ("FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED", "FREESENSE_PKG2_SNAPSHOT")
+PASSED_ON = ("FREESENSE_LINE", "FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED", "FREESENSE_PKG2_SNAPSHOT")
 
 
 def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -> None:
@@ -360,7 +361,7 @@ def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -
             "tar -xf \"$(disk fsgiven)\" -C /work",
             "chown -R root:wheel /work",
             exports + "status=0",
-            f"python3 /work/tree/freesense-os-base/build/build {shlex.join(options)} {last} || status=$?",
+            f"python3 /work/tree/{release_line.active().workspace.build_checkout}/build/build {shlex.join(options)} {last} || status=$?",
             # Finished stages come back also after a failure, so the next run continues from them.
             "cd /work",
             "have=",

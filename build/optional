@@ -31,11 +31,11 @@ import source  # noqa: E402
 import stages  # noqa: E402
 import vm  # noqa: E402
 
-PACKAGES = "freesense-packages"
+PACKAGES = stages.LINE.workspace.packages
 LIST = "publish.list"
-TRAIN = "2.0"
+TRAIN = stages.LINE.train
 # The name starts with FreeSense: Package Manager treats it as a FreeSense repository, which may carry FreeSense-pkg-*.
-REPOSITORY = "FreeSense-optional"
+REPOSITORY = stages.LINE.optional.repository
 OWN_MAINTAINER = "coreteam@freesense.org"
 
 
@@ -200,7 +200,7 @@ def in_vm(context, mirror: Path | None) -> None:
             "tar -xf \"$(disk fsin)\" -C /work",
             "chown -R root:wheel /work",
             "status=0",
-            "python3 /work/tree/freesense-os-base/build/optional --work /work || status=$?",
+            f"FREESENSE_LINE={stages.LINE.name} python3 /work/tree/{stages.LINE.workspace.build_checkout}/build/optional --work /work || status=$?",
             "cd /work",
             "have=",
             "for name in out/optional out/optional.json out/logs cache/catalogue cache/packages cache/distfiles; do"

@@ -14,9 +14,10 @@ BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
 import layers  # noqa: E402
+import line  # noqa: E402
 import record_release  # noqa: E402
 
-LOCK = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+LOCK = line.active().lock()
 ABI = LOCK["base_abi"]
 DIGESTS = {"base": "a" * 64, "system": "b" * 64, "optional": "c" * 64}
 COMMIT = "d" * 40

@@ -23,11 +23,12 @@ import re
 import subprocess
 import tempfile
 
+import line
 import source
 
 # The newest set and the ones before it that the mirror keeps: one constant, used by the renewal and its checks.
 PIN_KEEP = 3
-PREFIX = "pin/freebsd-16-amd64"
+PREFIX = line.active().data["r2"]["pin_prefix"]
 SET_ID = re.compile(r"[0-9]{14}")
 # Never on an appliance: debug symbols, 32-bit libraries, the test suite and the source tree.
 LEFT_OUT = re.compile(r"-(dbg|lib32|tests)(-|$)|^FreeBSD-(set-(src|tests|lib32|.*-dbg)|src|tests)")

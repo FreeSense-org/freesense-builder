@@ -18,6 +18,7 @@ COMPONENT = Path(__file__).resolve().parents[1]
 BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
+import line  # noqa: E402
 import packages  # noqa: E402
 import record_optional  # noqa: E402
 import repack  # noqa: E402
@@ -29,8 +30,8 @@ loader = SourceFileLoader("freesense_build", str(BUILD / "build"))
 driver = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(driver)
 
-LOCK = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
-BASE = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
+LOCK = line.active().lock()
+BASE = json.loads(line.active().base_provides.read_text(encoding="utf-8"))
 
 
 def entry(version="1.0", origin="x/y", deps=(), requires=(), provides=(), osversion=1600031):

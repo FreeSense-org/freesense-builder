@@ -6,7 +6,7 @@ FreeBSD removes old snapshots (the 16.0-CURRENT `PKGBASE-REPOS` tree is gone), s
 
 ## What the lock pins
 
-`build/lock.json` `freebsd_base`:
+`lines/<line>/lock.json` `freebsd_base`:
 
 | Field | Meaning |
 |---|---|
@@ -18,7 +18,7 @@ FreeBSD removes old snapshots (the 16.0-CURRENT `PKGBASE-REPOS` tree is gone), s
 | `mirror` | our R2 copy, `https://pkg2.freesense.org/pin/freebsd-16-amd64` |
 
 `freebsd_source.commit` is the freebsd-src commit the set's kernel package was built from (`a6020486cc0c`,
-`__FreeBSD_version` 1600032); `build/base-provides.json` is written from the set's catalogue by `build/record_base.py`.
+`__FreeBSD_version` 1600032); `lines/<line>/base-provides.json` is written from the set's catalogue by `build/record_base.py`.
 
 ## How a build reads it (`build/pinset.py`, `stages.official_packages`)
 

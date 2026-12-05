@@ -18,6 +18,7 @@ BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
 import layers  # noqa: E402
+import line  # noqa: E402
 import packages  # noqa: E402
 import source  # noqa: E402
 import stages  # noqa: E402
@@ -26,7 +27,7 @@ loader = SourceFileLoader("freesense_build", str(BUILD / "build"))
 driver = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(driver)
 
-LOCK = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+LOCK = line.active().lock()
 RULES = layers.load()
 
 

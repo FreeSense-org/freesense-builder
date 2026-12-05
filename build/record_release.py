@@ -4,7 +4,7 @@
 usage: record_release.py --base out/repo-base.json --system out/repo-system.json --optional out/optional.json \\
            --digest base=SHA256 --digest system=SHA256 --digest optional=SHA256 \\
            [--id ID] [--previous MANIFEST_PATH_OR_URL] [--security] [--change TEXT ...] [--changes-file FILE] \\
-           [--freesense-commit SHA] [--lock build/lock.json] [--output FILE]
+           [--freesense-commit SHA] [--lock lines/<line>/lock.json] [--output FILE]
 
 The three layer records are the stage records of the repo stage (out/repo-base.json, out/repo-system.json) and of the
 Optional build (out/optional.json). The digests are the SHA-256 of the three repository tar files the publisher made
@@ -30,9 +30,10 @@ sys.dont_write_bytecode = True
 BUILD = Path(__file__).resolve().parent
 sys.path.insert(0, str(BUILD))
 import layers  # noqa: E402
+import line as release_line  # noqa: E402
 
-SCHEMA = "freesense.v2-release/v1"
-URL_PREFIX = "https://pkg2.freesense.org/v2"
+SCHEMA = release_line.active().schema("release")
+URL_PREFIX = release_line.active().public_url
 ID = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-dev\.\d{8}\.\d+)?")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -140,7 +141,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--changes-file", type=Path, help="one change per line")
     parser.add_argument("--freesense-commit", default=os.environ.get("FREESENSE_COMMIT") or os.environ.get("GITHUB_SHA"))
     parser.add_argument("--minimum-updater")
-    parser.add_argument("--lock", type=Path, default=BUILD / "lock.json")
+    parser.add_argument("--lock", type=Path, default=release_line.active().directory / "lock.json")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     digests = {}

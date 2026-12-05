@@ -20,6 +20,7 @@ COMPONENT = Path(__file__).resolve().parents[1]
 BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
+import line  # noqa: E402
 import smoke_cloud  # noqa: E402
 import source  # noqa: E402
 import stages  # noqa: E402
@@ -27,7 +28,7 @@ import stages  # noqa: E402
 loader = SourceFileLoader("freesense_build_cloud", str(BUILD / "build"))
 driver = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(driver)
-LOCK = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+LOCK = line.active().lock()
 
 
 def write(path: Path, text: str = "x") -> Path:
@@ -92,7 +93,7 @@ class DriverTests(unittest.TestCase):
                 key = driver.stage_key(context, "optional")
                 dep["sum"] = "2" * 64
                 self.assertNotEqual(key, driver.stage_key(context, "optional"))
-            self.assertEqual(source.sha256(BUILD / "base-provides.json"), inputs["optional"]["files"]["freesense-os-base/build/base-provides.json"])
+            self.assertEqual(source.sha256(line.active().base_provides), inputs["optional"]["files"]["freesense-os-base/lines/2.0/base-provides.json"])
             self.assertIn("freesense-packages/publish.list", inputs["optional"]["files"])
             self.assertFalse([name for name in inputs["optional"]["files"] if name.startswith("freesense-packages/tests/")])
             self.assertIn("freesense-os-base/build/guest/cloud.sh", inputs["cloud"]["files"])

@@ -14,12 +14,13 @@ COMPONENT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(COMPONENT / "build"))
 sys.path.insert(0, str(COMPONENT / "scripts/ci"))
+import line  # noqa: E402
 import pin_mirror  # noqa: E402
 import pinset  # noqa: E402
 import source  # noqa: E402
 import workflow_lint  # noqa: E402
 
-LOCK = json.loads((COMPONENT / "build/lock.json").read_text(encoding="utf-8"))
+LOCK = line.active().lock()
 WORKFLOW = (COMPONENT / ".github/workflows/v2-pin.yml").read_text(encoding="utf-8")
 STUB = (COMPONENT / "scripts/ci/stubs/v2-pin-main.yml").read_text(encoding="utf-8")
 HAVE_OPENSSL = shutil.which("openssl") and shutil.which("tar")
@@ -314,7 +315,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_mutations_of_the_workflow_are_refused(self):
         mutations = [WORKFLOW.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: '0 18 * * 0'\n", 1),
-                     WORKFLOW.replace("    environment: publish-2.0\n", ""),
+                     WORKFLOW.replace("    environment: publish-${{ inputs.line }}\n", ""),
                      WORKFLOW + "      - run: gh workflow run v2-build.yml --ref 2.0\n",
                      WORKFLOW + "      - run: git push origin 2.0\n",
                      WORKFLOW.replace("      id-token: write\n", "      id-token: write\n      contents: write\n"),

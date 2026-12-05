@@ -3,13 +3,13 @@
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
+import line
 import vm
 
 BUILD = Path(__file__).resolve().parent
@@ -20,7 +20,7 @@ def qualify(base: Path, system: Path, optional: Path, public: Path) -> None:
         for name in ("All", "packagesite.pkg"):
             if not (repository / name).exists():
                 raise ValueError(f"{repository} lacks {name}")
-    lock = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+    lock = line.active().lock()
     with tempfile.TemporaryDirectory(prefix="fs-qualify-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
         directory = Path(temporary)
         payload_bytes = sum(path.stat().st_size for tree in (base, system, optional)
@@ -44,7 +44,7 @@ def qualify(base: Path, system: Path, optional: Path, public: Path) -> None:
             'tar -xf "$(disk fssystem)" -C /work/system || return 1',
             'tar -xf "$(disk fsoptional)" -C /work/optional || return 1',
             'tar -xf "$(disk fsgiven)" -C /work/given || return 1',
-            'sh /work/given/qualify.sh',
+            f"FREESENSE_ABI={lock['targets'][lock['target']]['abi']} sh /work/given/qualify.sh",
         ]
         vm.boot(directory, image, disks, lambda nonce: vm.guest_script(nonce, "", [], False, body="\n".join(body)), 0, 1800)
 

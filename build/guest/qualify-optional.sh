@@ -13,7 +13,7 @@ mount -t devfs devfs "$root/dev"
 set -- base/All/pkg-[0-9]*.pkg
 [ "$#" -eq 1 ]
 tar -xf "$1" -s ',.*/,,' /usr/local/sbin/pkg-static
-into() { /work/pkg-static --rootdir "$root" --repo-conf-dir /work/repos -o ABI=FreeBSD:16:amd64 "$@"; }
+into() { /work/pkg-static --rootdir "$root" --repo-conf-dir /work/repos -o ABI="${FREESENSE_ABI:?}" "$@"; }
 catalogue() {
     printf '%s: {url: "%s", signature_type: "pubkey", pubkey: "/work/given/key.pub", enabled: yes}\n' "$1" "$2" > "repos/$1.conf"
 }

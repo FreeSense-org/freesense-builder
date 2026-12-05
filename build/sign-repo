@@ -4,7 +4,7 @@
 --pkg names the pkg package to sign with when the repository carries none (the Optional Package repository).
 
 KEYFILE is the Ed25519 private key made by `pkg key --create -t eddsa`; PUBLICKEY verifies the result. On Linux with KVM
-the signing runs in a throwaway VM from the pinned image of lock.json; on FreeBSD (root) it runs here. The key is read
+the signing runs in a throwaway VM from the pinned image of the line's lock.json; on FreeBSD (root) it runs here. The key is read
 only from KEYFILE, reaches the VM as one file on a disk that is removed afterwards, is kept in memory there, and is
 never printed. pkg update exits 0 even when a signature is wrong, so the check is that every package is visible with
 PUBLICKEY and none with another key. Needs only this folder; the repository stays unchanged when anything fails.
@@ -13,7 +13,6 @@ See scripts/ci/signing.md.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import json
 import os
 from pathlib import Path
 import shlex
@@ -25,6 +24,7 @@ import tempfile
 sys.dont_write_bytecode = True
 BUILD = Path(__file__).resolve().parent
 sys.path.insert(0, str(BUILD))
+import line  # noqa: E402
 import vm  # noqa: E402
 
 SCRIPT = BUILD / "guest/sign.sh"
@@ -43,7 +43,7 @@ def checked(repository: Path, key: Path, public: Path) -> int:
 
 
 def sign_in_vm(repository: Path, key: Path, public: Path, pkg: Path | None = None) -> None:
-    lock = json.loads((BUILD / "lock.json").read_text(encoding="utf-8"))
+    lock = line.active().lock()
     base_directory = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TMPDIR") or "/tmp")
     with tempfile.TemporaryDirectory(prefix="freesense-sign.", dir=os.environ.get("FREESENSE_SIGN_DIR") or base_directory) as temporary:
         directory = Path(temporary)
