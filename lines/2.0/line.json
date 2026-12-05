@@ -1,0 +1,66 @@
+{
+	"schema": "freesense.line/v1",
+	"line": "2.0",
+	"branch": "main",
+	"source_branch": "2.0",
+	"train": "2.0",
+	"build_id": {
+		"prefix": "2.0.0-dev",
+		"pattern": "2\\.[0-9]+\\.[0-9]+-dev\\.[0-9]{8}\\.[0-9]+",
+		"minimum_updater": "2.0.0"
+	},
+	"archs": [
+		{"name": "amd64", "enabled": true, "abi": "FreeBSD:16:amd64"},
+		{"name": "arm64", "enabled": false, "abi": "FreeBSD:16:aarch64"}
+	],
+	"channels": {"all": ["test", "devel"], "build": "test", "promote": "devel"},
+	"r2": {
+		"endpoint": "https://b82cfe18700f7455daff39e87a6a323b.r2.cloudflarestorage.com",
+		"bucket_pkg": "freesense-pkg2",
+		"bucket_downloads": "freesense-downloads",
+		"host_pkg": "https://pkg2.freesense.org",
+		"host_downloads": "https://downloads.freesense.org",
+		"prefix": "v2",
+		"pin_prefix": "pin/freebsd-16-amd64"
+	},
+	"broker": {
+		"url": "https://r2-credentials.freesense.org/v1/credentials",
+		"audience": "https://r2-credentials.freesense.org",
+		"roles": {
+			"download": "v2-download-writer",
+			"optional": "v2-optional-writer",
+			"system": "v2-system-writer",
+			"promote": "v2-promote-writer",
+			"mirror": "v2-mirror-writer"
+		}
+	},
+	"signing": {
+		"environment": "signing-2.0",
+		"key_secret": "FREESENSE_2_PKG_SIGNING_KEY_B64",
+		"pub_key_path": "keys/freesense-2.0-pkg.pub",
+		"root_pub_path": "keys/freesense-2.0-root.pub",
+		"promote_pub_path": "keys/freesense-2.0-promote.pub",
+		"root_json_path": "trust/root.json"
+	},
+	"publish": {"environment": "publish-2.0"},
+	"schemas": {
+		"release": "freesense.v2-release/v1",
+		"complete": "freesense.v2-complete/v1",
+		"trust": "freesense.v2-trust/v1",
+		"channel": "freesense.v2-channel/v2",
+		"old_channel": "freesense.v2-channel/v1"
+	},
+	"layers": [
+		{"name": "base", "repository": "FreeSense-base", "schema": "freesense.v2-base/v1"},
+		{"name": "system", "repository": "FreeSense-system", "schema": "freesense.v2-system/v1"}
+	],
+	"optional": {"repository": "FreeSense-optional", "schema": "freesense.v2-optional/v1", "root": "optional"},
+	"workflows": {"prefix": "v2-"},
+	"runner": {"priority_repositories": ["FreeSense-org/freesense-os-base"]},
+	"workspace": {
+		"org": "FreeSense-org",
+		"build_checkout": "freesense-os-base",
+		"sources": {"product": "freesense", "packages": "freesense-packages", "system_ports": "freesense-system-ports", "native": "freesense-native"},
+		"tree": ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base", "freesense-packages"]
+	}
+}
