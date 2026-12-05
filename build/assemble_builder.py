@@ -60,6 +60,7 @@ if [ ! -e /var/db/freesense-prepared ]; then
 	mount -u -o rw /
 	pwd_mkdb -p -d /etc /etc/master.passwd
 	cap_mkdb /etc/login.conf
+	certctl rehash >/dev/null 2>&1 || :
 	services_mkdb -q -o /var/db/services.db /etc/services 2>/dev/null || :
 	ldconfig -elf /lib /usr/lib /usr/lib/compat 2>/dev/null || :
 	[ -e /etc/rc.conf.d ] || mkdir -p /etc/rc.conf.d
