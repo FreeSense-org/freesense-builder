@@ -1,0 +1,26 @@
+name: "2.0 FreeBSD pin start"
+
+# STUB FOR main: copy to .github/workflows/v2-pin.yml on the default branch (a `schedule` runs only there). It only starts
+# the real workflow on the 2.0 branch, and only when the repository variable V2_PIN_ENABLED is 'true'. It starts no build.
+# Not active in this repository: it lives under scripts/ci/stubs/ and is not a workflow here.
+on:
+  schedule:
+    # Sunday 18:00 UTC: FreeBSD updates base_weekly on Sundays around 12:00 UTC, so the new set is there with hours to spare
+    # (GitHub starts schedules late). The 1.x schedules are 01:00, 02:00, 04:30, 06:30, 07:30 and 12:00 UTC: this one is alone.
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  start:
+    if: vars.V2_PIN_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Start the 2.0 base pin renewal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run v2-pin.yml --repo "${GITHUB_REPOSITORY}" --ref 2.0
