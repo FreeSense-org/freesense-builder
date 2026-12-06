@@ -25,6 +25,10 @@ on:
         description: Do not mirror; only report and propose (needs a set that is already mirrored)
         type: boolean
         default: false
+      seed_image:
+        description: Assemble the builder image from the pinned set, boot it, and upload it once to builder-image/ in our mirror (prints the lock entry)
+        type: boolean
+        default: false
       image_test:
         description: Experiment only - assemble the builder image from the pinned set and boot it; no mirror, no proposal, no credential
         type: boolean
@@ -60,7 +64,7 @@ jobs:
 
   mirror:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.check.outputs.needs_mirror == 'true' && !inputs.propose_only && !inputs.image_test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (needs.check.outputs.needs_mirror == 'true' || inputs.seed_image) && !inputs.propose_only && !inputs.image_test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: publish-${{ inputs.line }}
@@ -72,7 +76,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Mirror the newer set, move current, prune
+        if: needs.check.outputs.needs_mirror == 'true'
         run: python3 -B scripts/ci/pin_mirror.py mirror --work "${RUNNER_TEMP}/pin"
+      - name: Install the host tools
+        if: inputs.seed_image
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso zstd
+          if [[ -e /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Assemble the builder image and boot it
+        if: inputs.seed_image
+        run: sudo env "PATH=${PATH}" python3 -B build/assemble_builder.py --work "${RUNNER_TEMP}/assemble" --output "${RUNNER_TEMP}/assemble/builder.qcow2" --smoke
+      - name: Upload the builder image once
+        if: inputs.seed_image
+        run: python3 -B scripts/ci/pin_mirror.py image --work "${RUNNER_TEMP}/pin" --image "${RUNNER_TEMP}/assemble/builder.qcow2.xz"
 
   propose:
     needs: [check, mirror]

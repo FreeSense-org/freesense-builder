@@ -43,7 +43,7 @@ def report(lock: dict, head=remote_head, available=reachable) -> list[str]:
             continue
         state = "same" if newest == entry["commit"] else f"{newest[:12]} (newer default branch head)"
         lines.append(f"| {name} | {entry['commit'][:12]} | {state} |")
-    downloads = {"builder image": lock.get("builder_image", {}).get("url"),
+    downloads = {"builder image": lock.get("builder_image", {}).get("url") or lock.get("builder_image", {}).get("mirror"),
                  "FreeBSD base package catalogue": (lock.get("freebsd_base", {}).get("repository") or "") + "/packagesite.pkg"}
     for name, entry in lock.get("kernel_contrib", {}).items():
         if "urls" in entry:

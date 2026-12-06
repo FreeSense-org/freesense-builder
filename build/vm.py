@@ -88,7 +88,7 @@ def image(lock: dict, cache: Path) -> Path:
     else:
         print(f"  getting the pinned builder image {entry['file']}", flush=True)
         # Our mirror first (FreeBSD removes old snapshots), then FreeBSD; either copy must have the pinned checksum.
-        packed = source.fetch_file(cache / entry["file"], [*([entry["mirror"]] if entry.get("mirror") else []), entry["url"]],
+        packed = source.fetch_file(cache / entry["file"], [url for url in (entry.get("mirror"), entry.get("url")) if url],
                                    entry["sha256"], None)
     partial = unpacked.with_suffix(".part")
     with lzma.open(packed) as stream, partial.open("wb") as target:

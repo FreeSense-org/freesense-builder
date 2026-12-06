@@ -324,5 +324,24 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(workflow_lint.lint(text, pin=True), text[-200:])
 
 
+class BuilderImageTests(unittest.TestCase):
+    def test_the_image_is_uploaded_once_below_builder_image_and_nothing_else_is_touched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "builder.qcow2.xz"
+            image.write_bytes(b"image bytes")
+            r2 = FakeR2()
+            session = pin_mirror.PinSession({})
+            session.credentials = lambda: {}
+            entry = pin_mirror.seed_image(LOCK, image, session, r2)
+            digest = hashlib.sha256(b"image bytes").hexdigest()
+            key = f"{pinset.PREFIX}/builder-image/{digest}/{entry['file']}"
+            self.assertEqual(list(r2.objects), [key])
+            self.assertEqual(entry["mirror"], f"{LOCK['freebsd_base']['mirror']}/builder-image/{digest}/{entry['file']}")
+            self.assertEqual((entry["sha256"], entry["size"]), (digest, 11))
+            self.assertIn(LOCK["freebsd_base"]["set"], entry["file"])
+            self.assertEqual(pin_mirror.seed_image(LOCK, image, session, r2), entry)
+            self.assertNotIn(("put-object", key), r2.log[r2.log.index(("put-object", key)) + 1:])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@
 usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR
        pin_mirror.py mirror   --lock lines/<line>/lock.json --work DIR          (needs the broker credential; only v2-pin.yml)
        pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --output DIR
+       pin_mirror.py image    --lock lines/<line>/lock.json --work DIR --image FILE.qcow2.xz   (needs the broker credential)
 
 `plan` reads FreeBSD's base_weekly catalogue, verifies its signature, and says whether it is newer than the set the lock
 pins (and whether our mirror already holds it). Nothing newer is not a failure: the pin stays.
@@ -282,14 +283,40 @@ def propose(lock: dict, archive: Path, entries: list[dict], fingerprint: str, de
     return [f"- proposed pin: set {identifier}, freebsd-src {commit[:12]} (__FreeBSD_version {osversion}), {len(provides['packages'])} packages"]
 
 
+def builder_entry(lock: dict, image: Path) -> dict:
+    """The lock's builder_image entry for an image file: named for the pinned set, found by its sha256 below builder-image/."""
+    digest = source.sha256(image)
+    name = f"FreeSense-builder-{lock['freebsd_base']['set']}.qcow2.xz"
+    return {"file": name, "sha256": digest, "size": image.stat().st_size,
+            "mirror": f"{lock['freebsd_base']['mirror']}/builder-image/{digest}/{name}"}
+
+
+def seed_image(lock: dict, image: Path, session: PinSession, run=publish.aws) -> dict:
+    """Upload the assembled builder image once (conditional PUT, nothing is replaced) and return the entry for lock.json."""
+    entry = builder_entry(lock, image)
+    publish.put_immutable(f"{pinset.PREFIX}/builder-image/{entry['sha256']}/{entry['file']}", image, entry["sha256"], session, run, say)
+    return entry
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "mirror", "propose"))
+    parser.add_argument("command", choices=("plan", "mirror", "propose", "image"))
     parser.add_argument("--lock", type=Path, default=LINE.directory / "lock.json", help="default: lines/<line>/lock.json")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--image", type=Path, help="image: the builder image (.qcow2.xz) to upload")
     args = parser.parse_args()
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
+    if args.command == "image":
+        if not args.image or not args.image.is_file():
+            raise ValueError("image needs --image FILE.qcow2.xz")
+        found = seed_image(lock, args.image, PinSession(dict(os.environ)))
+        summary([f"## {LINE.name} builder image", "- lines/2.0/lock.json builder_image becomes (keep `url` out, the mirror is the source):",
+                 "```json", json.dumps(found, indent=1), "```"])
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+            (args.output / "builder-image.json").write_text(json.dumps(found, indent=1) + chr(10), encoding="utf-8")
+        return
     entry = lock["freebsd_base"]
     archive, entries, fingerprint = upstream(entry, args.work)
     held = mirror_ids(entry)
