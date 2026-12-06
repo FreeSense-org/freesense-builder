@@ -224,12 +224,20 @@ def smoke(lock: dict, image: Path, work: Path) -> None:
     repository = (f'Locked: {{ url: "{lock["packages"]["repository"]}", signature_type: "fingerprints", '
                   'fingerprints: "/usr/share/keys/pkg", enabled: yes }')
     body = "\n".join(["echo FSASM-uname $(uname -srm)", "pkg --version", "python3 --version", "git --version",
-                      "cc --version | head -1", f"echo {MARKER}"])
+                      "cc --version | head -1", "qemu-img --version | head -1", f"echo {MARKER}"])
     directory = work / "smoke"
     directory.mkdir(parents=True, exist_ok=True)
-    vm.boot(directory, image, {}, lambda nonce: vm.guest_script(nonce, repository, lock["build_host"]["packages"], False, body),
+    vm.boot(directory, image, {}, lambda nonce: vm.guest_script(nonce, repository, [*lock["build_host"]["packages"], *lock["build_host"].get("cloud_packages", [])], False, body),
             0, 1200)
-    print(f"{MARKER}: the assembled image booted, installed {', '.join(lock['build_host']['packages'])} and ran them", flush=True)
+    print(f"{MARKER}: the assembled image booted, installed the build host packages and ran them", flush=True)
+
+
+def pack(image: Path) -> Path:
+    """<image>.xz, the file the lock's builder_image entry names; the qcow2 stays for the smoke test."""
+    packed = image.with_name(image.name + ".xz")
+    with image.open("rb") as stream, lzma.open(packed, "wb", preset=6) as target:
+        shutil.copyfileobj(stream, target, 1 << 20)
+    return packed
 
 
 def main() -> None:
@@ -249,7 +257,8 @@ def main() -> None:
     configuration(root)
     disk(root, args.work, args.output)
     shutil.rmtree(root)
-    print(f"image {args.output} {args.output.stat().st_size // (1 << 20)} MiB, sha256 {source.sha256(args.output)}", flush=True)
+    packed = pack(args.output)
+    print(f"image {packed.name} {packed.stat().st_size} bytes, sha256 {source.sha256(packed)} (builder_image file, size, sha256 for the lock)", flush=True)
     if args.smoke:
         smoke(lock, args.output, args.work)
 

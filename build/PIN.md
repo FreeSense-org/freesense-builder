@@ -91,3 +91,7 @@ withdrawn from download.freebsd.org.
 `v2-pin.yml image_test=true` runs this on a hosted runner without secrets or R2 access and boots the result (the smoke test).
 Filling the lock's `builder_image` entry (file `<name>.qcow2.xz`, sha256, size, mirror URL below `builder-image/<sha>/`) is
 done by the pin run after the image is uploaded; it is never edited by hand and image_test does not upload.
+
+The run writes `<output>.xz` (xz of the qcow2) and prints its file name, size and sha256: these are the values of the lock's
+`builder_image` entry (`file`, `size`, `sha256`). The smoke test also installs `cloud_packages` (qemu-tools) and runs
+`qemu-img`, since the image is the build host of the cloud stage too.
