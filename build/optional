@@ -60,16 +60,27 @@ def published(workspace: Path) -> list[str]:
 def with_helpers(workspace: Path, origins: list[str]) -> list[str]:
     """The listed ports and the ports of our own they depend on (a helper such as a vendored binary: MAINTAINER is the core
     team; an overlay of a FreeSense-less upstream port such as lldpd is not one), which are built and published with them.
-    The dependencies of a helper count too."""
-    found = list(origins)
-    for origin in found:
+    The dependencies of a helper count too. Every port comes after the ports it depends on: the port build registers each
+    package it has made, and a package whose dependency is not registered would lose that dependency."""
+    ordered: list[str] = []
+
+    def visit(origin: str) -> None:
+        if origin in ordered or origin in visiting:
+            return
+        visiting.append(origin)
         text = (workspace / PACKAGES / origin / "Makefile").read_text(encoding="utf-8")
         for word in packages.make_words(text, "RUN_DEPENDS") + packages.make_words(text, "LIB_DEPENDS"):
             helper = packages.dependency(word)[3].split("@")[0]
             makefile = workspace / PACKAGES / helper / "Makefile"
-            if helper not in found and makefile.is_file() and OWN_MAINTAINER in makefile.read_text(encoding="utf-8"):
-                found.append(helper)
-    return found
+            if helper != origin and makefile.is_file() and (helper in origins or OWN_MAINTAINER in makefile.read_text(encoding="utf-8")):
+                visit(helper)
+        visiting.remove(origin)
+        ordered.append(origin)
+
+    visiting: list[str] = []
+    for origin in origins:
+        visit(origin)
+    return ordered
 
 
 def requirements(workspace: Path, origins: list[str], php: dict) -> tuple[dict, list]:

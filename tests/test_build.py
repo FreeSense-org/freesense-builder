@@ -131,11 +131,11 @@ class NameTests(unittest.TestCase):
             port("net-mgmt/overlay", "PORTNAME=\toverlay\n")
             port("www/z-bin", "PORTNAME=\tz-bin\nMAINTAINER=\tcoreteam@freesense.org\n")
             origins = optional.with_helpers(root, ["net/FreeSense-pkg-x"])
-            self.assertEqual(["net/FreeSense-pkg-x", "net/freesense-y", "www/z-bin"], origins)
+            self.assertEqual(["www/z-bin", "net/freesense-y", "net/FreeSense-pkg-x"], origins)
             ours, wanted = optional.requirements(root, origins, {"package": "php86", "core_extensions": []})
             self.assertEqual({"FreeSense-pkg-x": "net/FreeSense-pkg-x", "freesense-y": "net/freesense-y", "z-bin": "www/z-bin"}, ours)
             names = [name for name, *_ in packages.by_origin(wanted, ours, {"FreeSense-system": {"origin": "security/FreeSense-system"}})]
-            self.assertEqual(["freesense-y", "z-bin", "FreeSense-system", "z-bin", "overlay"], names)
+            self.assertEqual(["z-bin", "overlay", "freesense-y", "z-bin", "FreeSense-system"], names)
 
     def test_optional_support_base_packages_are_asked_for_by_the_system(self):
         support = LOCK["freebsd_base"]["optional_support"]
