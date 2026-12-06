@@ -177,11 +177,13 @@ def inside(context, workspace: Path) -> None:
     shutil.copytree(context.work / "optional-work/root", check / "root", symlinks=True)
     command = ["pkg", "--rootdir", str(check / "root"), "--repo-conf-dir", str(check / "repos"), "-o", "IGNORE_OSVERSION=yes"]
     installed = subprocess.run([*command, "query", "%n"], check=True, capture_output=True, text=True).stdout.split()
-    leftover = [name for name in chosen["extra"] if name in installed]
+    # Every package of ours was registered in that root while the ports were built (a later port depends on an earlier one),
+    # and so were the third-party ones: none of them may be there, or the dry run has nothing to install.
+    wanted = sorted(requirements(workspace, origins, lock["php"])[0])
+    leftover = [name for name in [*chosen["extra"], *wanted] if name in installed]
     if leftover:
         subprocess.run([*command, "delete", "-qfy", *leftover], check=True)
     subprocess.run([*command, "update", "-qf"], check=True)
-    wanted = sorted(requirements(workspace, origins, lock["php"])[0])
     # A dry run exits non-zero when there is something to do; the listing is the proof.
     result = subprocess.run([*command, "install", "-n", "-r", REPOSITORY, *wanted], capture_output=True, text=True,
                             env={**os.environ, "ASSUME_ALWAYS_YES": "yes"})
