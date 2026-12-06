@@ -66,4 +66,6 @@ for origin in "$@"; do
 		echo "$have" | grep -qxF "$dependency" || die "$name lacks the dependency $dependency"
 	done
 	cp "$file" "$out/"
+	# Later packages may depend on this one (zabbix-agent7 on zabbix-agent): it must be known in the scratch root too.
+	"$pkg" -r "$work/root" info -e "$("$pkg" query -F "$file" %n)" || register "$file"
 done
