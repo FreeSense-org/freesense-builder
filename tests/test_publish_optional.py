@@ -43,6 +43,12 @@ class OptionalTests(unittest.TestCase):
         return optional.snapshot(self.archive, self.record, digests.get("tar", self.fingerprint),
                                  digests.get("record", publish.sha256(self.record)), self.staging)
 
+    def test_package_names_may_carry_the_hash_of_a_base_package(self):
+        for name in ("FreeBSD-at-16.snap20261127161414~2$xjaqbws9.pkg", "example-1.0_2,1.pkg"):
+            self.assertTrue(optional.PACKAGE.fullmatch(name), name)
+        for name in ("../x.pkg", "a/b.pkg", "x$.txt", "$x.pkg", "a b.pkg"):
+            self.assertFalse(optional.PACKAGE.fullmatch(name), name)
+
     def test_inventory_and_manifest_complete_last(self):
         objects = self.snapshot()
         self.assertEqual(list(self.contents) + ["complete.json"], [name for name, _, _ in objects])

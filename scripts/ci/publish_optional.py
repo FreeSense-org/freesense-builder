@@ -30,7 +30,8 @@ PUBLIC = LINE.data["r2"]["host_pkg"]
 ROOT = LINE.optional_root
 CATALOGUES = {f"{name}.{ext}" for name in ("data", "packagesite", "filesite", "meta")
               for ext in ("pkg", "txz", "tzst")} | {"meta", "meta.conf"}
-PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+,~-]*\.pkg")
+# FreeBSD base package files end in ~<n>$<hash> (FreeBSD-at-16.snap20261127161414~2$xjaqbws9.pkg).
+PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+,~$-]*\.pkg")
 
 
 class OptionalSession(publish.Session):
