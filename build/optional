@@ -174,7 +174,7 @@ def inside(context, workspace: Path) -> None:
     (check / "repos").mkdir()
     (check / "repos/check.conf").write_text(f'{REPOSITORY}: {{ url: "file://{out}", signature_type: "none", enabled: yes }}\n',
                                             encoding="utf-8")
-    shutil.copytree(context.work / "optional-work/root", check / "root")
+    shutil.copytree(context.work / "optional-work/root", check / "root", symlinks=True)
     command = ["pkg", "--rootdir", str(check / "root"), "--repo-conf-dir", str(check / "repos"), "-o", "IGNORE_OSVERSION=yes"]
     installed = subprocess.run([*command, "query", "%n"], check=True, capture_output=True, text=True).stdout.split()
     leftover = [name for name in chosen["extra"] if name in installed]
