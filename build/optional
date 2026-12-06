@@ -123,7 +123,7 @@ def selected(context, workspace: Path, origins: list[str]) -> dict:
     """Resolve the same package set for the cache key and the native build."""
     archive = context.catalogue()
     text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
-    base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
+    base = json.loads((stages.LINE.base_provides).read_text(encoding="utf-8"))
     return plan(workspace, context.lock, packages.read_catalogue(text.decode("utf-8")), base, origins)
 
 
