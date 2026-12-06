@@ -68,10 +68,10 @@
 		}
 	},
 	"builder_image": {
-		"file": "FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
-		"url": "https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
-		"sha256": "3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0",
-		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz"
+		"file": "FreeSense-builder-20261129114322.qcow2.xz",
+		"sha256": "903d51cb765c1dfefb1c4bbc2814a75ef8929b793a5674abf7225514aa2e0ba0",
+		"size": 350679316,
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/903d51cb765c1dfefb1c4bbc2814a75ef8929b793a5674abf7225514aa2e0ba0/FreeSense-builder-20261129114322.qcow2.xz"
 	},
 	"kernel_contrib": {
 		"intel-ipsec-mb": {
