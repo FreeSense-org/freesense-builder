@@ -36,7 +36,7 @@ if __name__ == "__main__":
         parser.add_argument(argument, type=Path)
     parser.add_argument("--stage-key", required=True)
     args = parser.parse_args()
-    result = receipt(args.system, args.optional, args.public_key, json.loads(Path(__file__).with_name("lock.json").read_text()),
+    result = receipt(args.system, args.optional, args.public_key, stages.LINE.lock(),
                      args.stage_key, args.output)
     (args.output / "qualification.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"repository_sha256={result['optional_repository_sha256']}")
