@@ -93,6 +93,10 @@ done
 pwd_mkdb -p -d "$farm/jail/etc" "$farm/jail/etc/master.passwd"
 cap_mkdb "$farm/jail/etc/login.conf"
 services_mkdb -q -o "$farm/jail/var/db/services.db" "$farm/jail/etc/services"
+# The packages are unpacked, not installed, so FreeBSD-caroot's install script (certctl rehash) never ran: without
+# /etc/ssl/certs and cert.pem, TLS in the jail trusts nothing (the Go module fetches of textproc/go-md2man...).
+certctl -D "$farm/jail" rehash
+[ -s "$farm/jail/etc/ssl/cert.pem" ] || { echo "build/farm: the jail has no /etc/ssl/cert.pem after certctl rehash" >&2; exit 1; }
 version=$("$farm/jail/bin/freebsd-version" -u)
 
 say "ports tree $commit"
