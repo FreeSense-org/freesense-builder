@@ -20,8 +20,14 @@ if [ -d "$farm/jail" ]; then
 	rm -rf "$farm/jail"
 fi
 mkdir -p "$farm/jail" "$out/logs" /usr/local/etc/poudriere.d /work/distfiles
+# Owners by name, not number: FreeBSD builds the base packages unprivileged, so their numeric owner is 65534 while the
+# name is root/wheel. The builder VM runs the same base set, so every name of the set is known here.
 for package in "$in"/base/*.pkg; do
-	tar -xpf "$package" -C "$farm/jail" --numeric-owner --exclude '+*'
+	tar -xpf "$package" -C "$farm/jail" --exclude '+*'
+done
+for path in "$farm/jail" "$farm/jail/bin/sh" "$farm/jail/etc" "$farm/jail/usr/lib"; do
+	owner=$(stat -f %u:%g "$path")
+	[ "$owner" = 0:0 ] || { echo "build/farm: $path is owned by $owner, not root" >&2; exit 1; }
 done
 # What the packages' install scripts would do.
 pwd_mkdb -p -d "$farm/jail/etc" "$farm/jail/etc/master.passwd"
@@ -38,8 +44,7 @@ git -C "$farm/ports" checkout -q FETCH_HEAD
 builders=$((jobs / 2))
 [ "$builders" -ge 2 ] || builders=2
 cat > /usr/local/etc/poudriere.conf <<EOF
-ZPOOL=work
-ZROOTFS=/poudriere
+NO_ZFS=yes
 BASEFS=/work/poudriere
 POUDRIERE_DATA=$data
 DISTFILES_CACHE=/work/distfiles
