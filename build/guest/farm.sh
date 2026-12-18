@@ -56,6 +56,23 @@ watcher() {
 	[ -z "$stage" ] || send_built || :
 }
 
+# poudriere builds on UFS: on ZFS, chmod -R in the ports' extract phase fails at random with "Bad file descriptor" under
+# load (devel/muon, devel/gettext-runtime, devel/meson... a different set each run). A sparse ZFS volume of the work pool,
+# formatted UFS, holds the builders and their work directories; the work disk is new for every run.
+if ! mount -p | awk '$2 == "/work/poudriere" && $3 == "ufs" {found = 1} END {exit !found}'; then
+	zfs destroy -r work/poudriere-ufs 2>/dev/null || :
+	rm -rf /work/poudriere
+	zfs create -s -V 140G -o volmode=geom work/poudriere-ufs
+	waited=0
+	while [ ! -e /dev/zvol/work/poudriere-ufs ] && [ "$waited" -lt 60 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	newfs -U -t /dev/zvol/work/poudriere-ufs > /dev/null
+	mkdir -p /work/poudriere
+	mount /dev/zvol/work/poudriere-ufs /work/poudriere
+fi
+say "poudriere works on $(mount -p | awk '$2 == "/work/poudriere" {print $3}')"
 say "jail from $(find "$in/base" -name '*.pkg' | wc -l | tr -d ' ') base packages"
 if [ -d "$farm/jail" ]; then
 	chflags -R noschg "$farm/jail"
