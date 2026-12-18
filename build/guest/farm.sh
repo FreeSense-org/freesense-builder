@@ -2,7 +2,8 @@
 # Build the package farm with poudriere (build/farm-build), in the throwaway builder VM.
 # Usage: farm.sh IN PORTS_URL COMMIT JOBS OUT
 # IN holds base/ (the pinned base set, the jail's world), previous/ (the packages of the locked farm, given to poudriere so
-# that only what changed is built again), make.conf and list (farm.json). OUT receives farm/ (the unsigned repository) and
+# that only what changed is built again), make.conf, list (farm.json) and src ("URL COMMIT" of the pinned FreeBSD source:
+# its sys/ is the jail's /usr/src, for the ports that build kernel modules). OUT receives farm/ (the unsigned repository) and
 # logs/ (the logs of failed ports). Distfiles are fetched by the ports framework and checked against the pinned distinfo.
 # With FREESENSE_STAGE (a virtio port), every package poudriere builds is written there as soon as it is done, as
 # "FSSTAGE1 <sha256> <size> <name>" and its bytes (build/stage.py), so a run that stops keeps what it built.
@@ -100,6 +101,18 @@ git init -q "$farm/ports"
 git -C "$farm/ports" fetch -q --depth 1 "$url" "$commit"
 git -C "$farm/ports" checkout -q FETCH_HEAD
 
+# Kernel modules (emulators/open-vm-kmod...) need the kernel source of the pinned base: only sys/, mounted read-only at
+# /usr/src in every builder (poudriere jail -S).
+read -r src_url src_commit < "$in/src"
+say "kernel source $src_commit (sys/)"
+rm -rf "$farm/src"
+git init -q "$farm/src"
+git -C "$farm/src" config core.sparseCheckout true
+echo '/sys/' > "$farm/src/.git/info/sparse-checkout"
+git -C "$farm/src" fetch -q --depth 1 --filter=blob:none "$src_url" "$src_commit"
+git -C "$farm/src" checkout -q FETCH_HEAD
+[ -f "$farm/src/sys/conf/newvers.sh" ] || { echo "build/farm: the kernel source has no sys/conf/newvers.sh" >&2; exit 1; }
+
 builders=$((jobs / 2))
 [ "$builders" -ge 2 ] || builders=2
 cat > /usr/local/etc/poudriere.conf <<EOF
@@ -125,13 +138,20 @@ EOF
 
 poudriere jail -d -j farm -y > /dev/null 2>&1 || :
 poudriere ports -d -p farm -y > /dev/null 2>&1 || :
-poudriere jail -c -j farm -v "$version" -a amd64 -m null -M "$farm/jail"
+poudriere jail -c -j farm -v "$version" -a amd64 -m null -M "$farm/jail" -S "$farm/src"
 poudriere ports -c -p farm -m null -M "$farm/ports"
 
 rm -rf "$packages"
 mkdir -p "$packages/All"
 given=$(find "$in/previous" -name '*.pkg' | wc -l | tr -d ' ')
 [ "$given" = 0 ] || find "$in/previous" -name '*.pkg' -exec sh -c 'cp "$@" "$0"' "$packages/All/" {} +
+# poudriere looks for pkg at Latest/pkg.pkg (a link it makes when it builds pkg); without it, it deletes every package it
+# was given ("pkg bootstrap missing"). Point it at the pkg among them.
+pkgfile=$(find "$packages/All" -name 'pkg-[0-9]*.pkg' | sort | tail -n 1)
+if [ -n "$pkgfile" ]; then
+	mkdir -p "$packages/Latest"
+	ln -sf "../All/${pkgfile##*/}" "$packages/Latest/pkg.pkg"
+fi
 say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l < "$in/list" | tr -d ' ') ports, $builders builders"
 # Packages that nothing on the list needs any more go first; poudriere decides what to build again.
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :

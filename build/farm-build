@@ -191,6 +191,8 @@ def build(work: Path, clean: bool) -> None:
     shutil.copyfile(BUILD / "guest/farm.sh", given / "farm.sh")
     (given / "make.conf").write_text(farm.make_conf(ports, lock), encoding="utf-8", newline="\n")
     (given / "list").write_text(farm.bulk_list(ports), encoding="utf-8", newline="\n")
+    src = lock["freebsd_source"]
+    (given / "src").write_text(f"{src['url']} {src['commit']}\n", encoding="utf-8", newline="\n")
     resumed = f"run {run['run']} ({run['status']}, sequence {run['sequence']})" if run else "no earlier run of this base set"
     given_count = sum(1 for _ in (given / "previous").iterdir())
     print(f"  farm: {len(ports['origins'])} ports, {given_count} packages given to poudriere ({len(reused)} of {resumed},"
