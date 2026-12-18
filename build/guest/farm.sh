@@ -32,12 +32,28 @@ send_built() {
 		fi
 	done
 }
-stager() {
-	while [ ! -f /work/stage.stop ]; do
-		send_built || :
+# Print the end of each failed port's log as soon as it fails, so the job log shows why while the run goes on.
+show_errors() {
+	[ -d "$logs/logs/errors" ] || return 0
+	for file in "$logs"/logs/errors/*.log; do
+		[ -f "$file" ] || continue
+		if grep -qxF "$file" /work/errors.shown; then
+			continue
+		fi
+		echo "$file" >> /work/errors.shown
+		echo "build/farm: ===== failed: ${file##*/} (last 80 lines) ====="
+		tail -n 80 "$file" | tr -cd '\11\12\40-\176'
+		echo "build/farm: ===== end of ${file##*/} ====="
+	done
+}
+watcher() {
+	while [ ! -f /work/watch.stop ]; do
+		show_errors || :
+		[ -z "$stage" ] || send_built || :
 		sleep 15
 	done
-	send_built || :
+	show_errors || :
+	[ -z "$stage" ] || send_built || :
 }
 
 say "jail from $(find "$in/base" -name '*.pkg' | wc -l | tr -d ' ') base packages"
@@ -103,21 +119,18 @@ say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l 
 # Packages that nothing on the list needs any more go first; poudriere decides what to build again.
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
 
-staging=
-if [ -n "$stage" ] && [ -c "$stage" ]; then
-	rm -f /work/stage.stop
-	: > /work/stage.sent
-	stager &
-	staging=$!
-	say "every package built is staged as soon as it is done"
-fi
+[ -n "$stage" ] && [ -c "$stage" ] || stage=
+rm -f /work/watch.stop
+: > /work/stage.sent
+: > /work/errors.shown
+watcher &
+watching=$!
+[ -z "$stage" ] || say "every package built is staged as soon as it is done"
 status=0
 poudriere bulk -j farm -p farm -f "$in/list" || status=$?
-if [ -n "$staging" ]; then
-	touch /work/stage.stop
-	wait "$staging" || :
-	say "$(wc -l < /work/stage.sent | tr -d ' ') packages staged"
-fi
+touch /work/watch.stop
+wait "$watching" || :
+[ -z "$stage" ] || say "$(wc -l < /work/stage.sent | tr -d ' ') packages staged"
 if [ -d "$logs/logs/errors" ]; then
 	cp "$logs"/logs/errors/*.log "$out/logs/" 2>/dev/null || :
 fi
