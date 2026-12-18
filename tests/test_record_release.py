@@ -60,7 +60,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual("2.0.0", value["minimum_updater"])
         self.assertIs(True, value["security"])
         self.assertEqual(["WebUI: a", "Base: b"], value["changes"])
-        self.assertEqual({"freebsd_snapshot": "20261129", "freebsd_commit": LOCK["freebsd_source"]["commit"],
+        self.assertEqual({"freebsd_snapshot": LOCK["freebsd_base"]["set"][:8], "freebsd_commit": LOCK["freebsd_source"]["commit"],
                           "ports_commit": LOCK["ports_source"]["commit"], "freesense_commit": COMMIT}, value["sources"])
 
     def test_the_file_is_sorted_two_space_json_with_a_final_newline(self):
