@@ -1,0 +1,440 @@
+{
+ "comment": "The ports the farm builds (build/farm.py). Origins and packages are written by build/farm-build list --write; set, unset and why are kept by hand.",
+ "origins": {
+  "archivers/php86-zlib": {
+   "packages": [
+    "php86-zlib"
+   ]
+  },
+  "converters/php86-iconv": {
+   "packages": [
+    "php86-iconv"
+   ]
+  },
+  "databases/php86-sqlite3": {
+   "packages": [
+    "php86-sqlite3"
+   ]
+  },
+  "databases/redis": {
+   "packages": []
+  },
+  "devel/git@lite": {
+   "packages": [
+    "git-lite"
+   ]
+  },
+  "devel/php86-intl": {
+   "packages": [
+    "php86-intl"
+   ]
+  },
+  "devel/php86-pcntl": {
+   "packages": [
+    "php86-pcntl"
+   ]
+  },
+  "dns/bind-tools": {
+   "packages": [
+    "bind-tools"
+   ]
+  },
+  "dns/bind920": {
+   "packages": [
+    "bind920"
+   ]
+  },
+  "dns/dnsmasq": {
+   "packages": [
+    "dnsmasq"
+   ]
+  },
+  "emulators/open-vm-tools@nox11": {
+   "packages": [
+    "open-vm-tools-nox11"
+   ]
+  },
+  "emulators/qemu@guestagent": {
+   "packages": [
+    "qemu-guest-agent"
+   ]
+  },
+  "emulators/qemu@tools": {
+   "packages": [
+    "qemu-tools"
+   ]
+  },
+  "ftp/curl": {
+   "packages": []
+  },
+  "ftp/php86-curl": {
+   "packages": [
+    "php86-curl"
+   ]
+  },
+  "ftp/tftp-hpa": {
+   "packages": []
+  },
+  "graphics/graphviz": {
+   "packages": []
+  },
+  "lang/php86": {
+   "packages": [
+    "php86"
+   ]
+  },
+  "lang/python3": {
+   "packages": [
+    "python3"
+   ]
+  },
+  "net-mgmt/andwatch": {
+   "packages": [
+    "andwatch"
+   ]
+  },
+  "net-mgmt/bsnmp-regex": {
+   "packages": [
+    "bsnmp-regex"
+   ]
+  },
+  "net-mgmt/bsnmp-ucd": {
+   "packages": [
+    "bsnmp-ucd"
+   ]
+  },
+  "net-mgmt/choparp": {
+   "packages": [
+    "choparp"
+   ]
+  },
+  "net-mgmt/lldpd": {
+   "packages": []
+  },
+  "net-mgmt/net-snmp": {
+   "packages": []
+  },
+  "net-mgmt/softflowd": {
+   "packages": [
+    "softflowd"
+   ]
+  },
+  "net-mgmt/zabbix7-agent": {
+   "packages": []
+  },
+  "net-mgmt/zabbix7-proxy": {
+   "packages": []
+  },
+  "net/avahi-app": {
+   "packages": [
+    "avahi-app"
+   ]
+  },
+  "net/cloud-init@py312": {
+   "packages": [
+    "py312-cloud-init"
+   ]
+  },
+  "net/dhcpcd": {
+   "packages": [
+    "dhcpcd"
+   ]
+  },
+  "net/dpinger": {
+   "packages": [
+    "dpinger"
+   ]
+  },
+  "net/fping": {
+   "packages": []
+  },
+  "net/freeradius3@default": {
+   "packages": [
+    "freeradius3"
+   ]
+  },
+  "net/frr10": {
+   "packages": [
+    "frr10"
+   ]
+  },
+  "net/frr10-pythontools": {
+   "packages": [
+    "frr10-pythontools"
+   ]
+  },
+  "net/haproxy": {
+   "packages": []
+  },
+  "net/igmpproxy": {
+   "packages": [
+    "igmpproxy"
+   ]
+  },
+  "net/isc-dhcp44-relay": {
+   "packages": [
+    "isc-dhcp44-relay"
+   ]
+  },
+  "net/kea": {
+   "packages": [
+    "kea"
+   ]
+  },
+  "net/libmaxminddb": {
+   "packages": []
+  },
+  "net/mdns-bridge": {
+   "packages": [
+    "mdns-bridge"
+   ]
+  },
+  "net/miniupnpd": {
+   "packages": [
+    "miniupnpd"
+   ],
+   "set": [
+    "CHECK_PORTINUSE",
+    "IPV6"
+   ],
+   "why": "the stock package does not check for ports already in use; options as in 1.2 (the port always uses pf)"
+  },
+  "net/mobile-broadband-provider-info": {
+   "packages": [
+    "mobile-broadband-provider-info"
+   ]
+  },
+  "net/mpd5": {
+   "packages": [
+    "mpd5"
+   ]
+  },
+  "net/nss_ldap": {
+   "packages": [
+    "nss_ldap"
+   ]
+  },
+  "net/ntopng": {
+   "packages": []
+  },
+  "net/php86-ldap": {
+   "packages": [
+    "php86-ldap"
+   ]
+  },
+  "net/radvd": {
+   "packages": [
+    "radvd"
+   ]
+  },
+  "net/udpbroadcastrelay": {
+   "packages": [
+    "udpbroadcastrelay"
+   ]
+  },
+  "net/vnstat": {
+   "packages": [
+    "vnstat"
+   ]
+  },
+  "net/zerotier": {
+   "packages": [
+    "zerotier"
+   ]
+  },
+  "ports-mgmt/pkg": {
+   "packages": [
+    "pkg"
+   ]
+  },
+  "ports-mgmt/poudriere": {
+   "packages": [
+    "poudriere"
+   ]
+  },
+  "security/clamav": {
+   "packages": []
+  },
+  "security/crowdsec": {
+   "packages": []
+  },
+  "security/openvpn": {
+   "packages": [
+    "openvpn"
+   ],
+   "set": [
+    "ASYNC_PUSH",
+    "X509ALTUSERNAME"
+   ],
+   "unset": [
+    "EASYRSA",
+    "TEST"
+   ],
+   "why": "1.2 builds --x509-username-field and async push"
+  },
+  "security/openvpn-auth-script": {
+   "packages": [
+    "openvpn-auth-script"
+   ]
+  },
+  "security/pam_google_authenticator": {
+   "packages": [
+    "pam_google_authenticator"
+   ]
+  },
+  "security/pam_ldap": {
+   "packages": [
+    "pam_ldap"
+   ]
+  },
+  "security/pam_mkhomedir": {
+   "packages": [
+    "pam_mkhomedir"
+   ]
+  },
+  "security/php86-filter": {
+   "packages": [
+    "php86-filter"
+   ]
+  },
+  "security/php86-sodium": {
+   "packages": [
+    "php86-sodium"
+   ]
+  },
+  "security/sshguard": {
+   "packages": [
+    "sshguard"
+   ]
+  },
+  "security/strongswan": {
+   "packages": [
+    "strongswan"
+   ],
+   "set": [
+    "CURL",
+    "EAPDYNAMIC",
+    "EAPRADIUS",
+    "EAPSIMFILE",
+    "GCM",
+    "IKEV1",
+    "UNBOUND",
+    "XAUTH",
+    "IPSECKEY",
+    "PKCS11",
+    "PKI",
+    "UNITY",
+    "VICI",
+    "VSTR",
+    "SWANCTL"
+   ],
+   "unset": [
+    "EAPAKA3GPP2",
+    "BUILTIN",
+    "LIBC",
+    "SMP"
+   ],
+   "why": "the stock package has no eap-radius or xauth-generic; options as in 1.2"
+  },
+  "security/suricata": {
+   "packages": []
+  },
+  "security/tailscale": {
+   "packages": [
+    "tailscale"
+   ]
+  },
+  "security/xinetd": {
+   "packages": [
+    "xinetd"
+   ]
+  },
+  "shells/scponly": {
+   "packages": [
+    "scponly"
+   ],
+   "set": [
+    "CHROOT",
+    "SCP",
+    "WILDCARDS",
+    "WINSCP"
+   ],
+   "unset": [
+    "DEFAULT_CHDIR",
+    "GFTP",
+    "RSYNC",
+    "SUBVERSION",
+    "SVNSERVE",
+    "UNISON"
+   ],
+   "why": "the stock package has no chroot shell (scponlyc); options as in 1.2"
+  },
+  "sysutils/cpu-microcode": {
+   "packages": [
+    "cpu-microcode"
+   ]
+  },
+  "sysutils/logrotate": {
+   "packages": [
+    "logrotate"
+   ]
+  },
+  "sysutils/node_exporter": {
+   "packages": [
+    "node_exporter"
+   ]
+  },
+  "sysutils/nut": {
+   "packages": [
+    "nut"
+   ]
+  },
+  "sysutils/php86-posix": {
+   "packages": [
+    "php86-posix"
+   ]
+  },
+  "sysutils/smartmontools": {
+   "packages": [
+    "smartmontools"
+   ]
+  },
+  "sysutils/syslog-ng": {
+   "packages": [
+    "syslog-ng"
+   ]
+  },
+  "textproc/php86-ctype": {
+   "packages": [
+    "php86-ctype"
+   ]
+  },
+  "textproc/php86-dom": {
+   "packages": [
+    "php86-dom"
+   ]
+  },
+  "www/c-icap": {
+   "packages": []
+  },
+  "www/fcgiwrap": {
+   "packages": [
+    "fcgiwrap"
+   ]
+  },
+  "www/nginx-lite": {
+   "packages": [
+    "nginx-lite"
+   ]
+  },
+  "www/squid": {
+   "packages": []
+  },
+  "www/squidclamav": {
+   "packages": []
+  },
+  "x11-fonts/webfonts": {
+   "packages": []
+  }
+ }
+}

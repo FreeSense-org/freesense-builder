@@ -19,11 +19,13 @@ true, publish, upload_iso and cloud_images false.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
-The one exception to "no secrets, no environment" is the `sign` job of v2-build.yml: environment signing-2.0 and the
-secret of the 2.0 test repository key, on the 2.0 branch only.
+The exceptions to "no secrets, no environment" are the `sign` job of v2-build.yml (environment signing-2.0 and the secret
+of the 2.0 repository key) and the `sign-farm` job of v2-pin.yml (environment packages-2.0 and the farm key), on main only;
+the publishers, and in v2-pin.yml the jobs mirror, seed and publish-farm, name publish-2.0 and the OIDC token.
 
-The self-hosted runner also builds 1.x. Only the jobs base, packages, image and cloud of v2-build.yml may use it, and only
-when the workflow can be started by workflow_dispatch alone, each job is limited to a dispatch of the 2.0 branch,
+The self-hosted runner also builds 1.x. Only the jobs base, packages, image and cloud of v2-build.yml and farm of
+v2-pin.yml may use it, and only when the workflow can be started by workflow_dispatch alone, each job is limited to a
+dispatch of the main branch,
 waits for its own hosted gate job (scripts/ci/runner.py gate), has a time limit and uses no sudo and no /tmp.
 
 PATH is a workflow file or a directory that is searched for .github/workflows/*.yml. --dispatcher names a file that
@@ -46,6 +48,7 @@ FIRST = LINES[0].data
 BRANCH = FIRST["branch"]
 PREFIX = FIRST["workflows"]["prefix"]
 KEY_SECRET = FIRST["signing"]["key_secret"]
+FARM_SECRET = FIRST["farm"]["key_secret"]
 REF = f"github.ref == 'refs/heads/{BRANCH}'"
 
 FORBIDDEN = (
@@ -69,8 +72,12 @@ SIGNING_ENVIRONMENT = re.compile(r"^    environment: signing-\$\{\{ inputs\.line
 SIGNING_SECRET = re.compile(rf"^          [A-Z0-9_]+: \$\{{\{{ secrets\.{KEY_SECRET} \}}\}}\s*$")
 SIGNING_CONDITION = f"    if: {REF} && github.event_name == 'workflow_dispatch'"
 SIGNING_ACTIONS = ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@")
-# The only jobs that may use the self-hosted runner.
-RUNNER_JOBS = ("base", "packages", "image", "cloud")
+# The other one: the job of v2-pin.yml that signs the package farm with the farm key.
+FARM_SIGNING_JOB = "sign-farm"
+FARM_SIGNING_ENVIRONMENT = re.compile(r"^    environment: packages-\$\{\{ inputs\.line \}\}\s*$")
+FARM_SIGNING_SECRET = re.compile(rf"^          [A-Z0-9_]+: \$\{{\{{ secrets\.{FARM_SECRET} \}}\}}\s*$")
+# The only jobs that may use the self-hosted runner: the build's and the farm's of v2-pin.yml.
+RUNNER_JOBS = ("base", "packages", "image", "cloud", "farm")
 RUNNER_LABELS = "    runs-on: [self-hosted, build-runner]"
 RUNNER_CONDITION = f"    if: github.event_name == 'workflow_dispatch' && {REF}"
 RUNNER_ONLY_TRIGGER = ["workflow_dispatch"]
@@ -141,11 +148,12 @@ def job_range(lines: list[str], name: str) -> range:
     return range(0)
 
 
-def signing_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+def signing_exception(lines: list[str], name: str = SIGNING_JOB, environment_line: re.Pattern = SIGNING_ENVIRONMENT,
+                      secret_line: re.Pattern = SIGNING_SECRET) -> tuple[set[int], list[str]]:
     """The lines of the signing job that may name the environment and the secret, and what is wrong with that job."""
-    job = job_range(lines, SIGNING_JOB)
-    environment = [number for number in job if SIGNING_ENVIRONMENT.match(lines[number])]
-    secret = [number for number in job if SIGNING_SECRET.match(lines[number])]
+    job = job_range(lines, name)
+    environment = [number for number in job if environment_line.match(lines[number])]
+    secret = [number for number in job if secret_line.match(lines[number])]
     if not environment and not secret:
         return set(), []
     problems = []
@@ -338,39 +346,49 @@ def promote_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return {environment[0], token[0]}, []
 
 
+PIN_JOBS = ["check", "mirror", "seed", "gate-farm", "farm", "sign-farm", "publish-farm", "propose", "image_test"]
+# The jobs of v2-pin.yml that hold the mirror credential, and the actions each may use.
+PIN_PUBLISHERS = {"mirror": ("actions/checkout@",), "seed": PUBLISH_ACTIONS, "publish-farm": PUBLISH_ACTIONS}
+
+
 def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
-    """The lines of v2-pin.yml that may name the environment and the OIDC token (the job `mirror` only), and what is wrong with it.
-    The workflow mirrors FreeBSD's base packages into our R2, opens an issue and pushes, tags and builds nothing."""
-    job = job_range(lines, "mirror")
-    body = [lines[number].rstrip() for number in job]
-    environment = [number for number in job if lines[number].rstrip() == PUBLISH_ENVIRONMENT]
-    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
-    problems = []
+    """The lines of v2-pin.yml that may name the environment and the OIDC token (the jobs mirror, seed and publish-farm),
+    and what is wrong with it. The workflow mirrors FreeBSD's base packages, the builder image and the package farm into
+    our R2, opens an issue and pushes, tags and builds nothing else."""
+    allowed, problems = set(), []
     if triggers(lines) != ["workflow_dispatch"]:
         problems.append("the pin renewal is started by workflow_dispatch only (the schedule lives in the stub on main)")
     jobs = lines[next((n for n, line in enumerate(lines) if line.rstrip() == "jobs:"), len(lines)) + 1:]
-    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  check:", "  mirror:", "  propose:", "  image_test:"]:
-        problems.append("the pin renewal has the jobs check, mirror, propose and image_test")
-    for name in ("check", "mirror", "propose", "image_test"):
+    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != [f"  {name}:" for name in PIN_JOBS]:
+        problems.append(f"the pin renewal has the jobs {', '.join(PIN_JOBS)}")
+    for name in PIN_JOBS:
         if not any(lines[number].startswith("    if:") and REF in lines[number] for number in job_range(lines, name)):
             problems.append(f"the pin job {name} runs only for the {BRANCH} branch")
-    for wanted in ("    runs-on: ubuntu-24.04", "      contents: read"):
-        if wanted not in body:
-            problems.append(f"the mirror job needs the line: {wanted.strip()}")
-    if len(environment) != 1 or len(token) != 1:
-        problems.append("the mirror job names its environment once and its token once")
+    for name, actions in PIN_PUBLISHERS.items():
+        job = job_range(lines, name)
+        body = [lines[number].rstrip() for number in job]
+        environment = [number for number in job if lines[number].rstrip() == PUBLISH_ENVIRONMENT]
+        token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+        for wanted in ("    runs-on: ubuntu-24.04", "      contents: read"):
+            if wanted not in body:
+                problems.append(f"the {name} job needs the line: {wanted.strip()}")
+        if len(environment) != 1 or len(token) != 1:
+            problems.append(f"the {name} job names its environment once and its token once")
+        else:
+            allowed |= {environment[0], token[0]}
+        for number in job:
+            action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
+            if action and not action[1].startswith(actions):
+                problems.append(f"the {name} job uses only {' and '.join(a.rstrip('@') for a in actions)}, not {action[1]}")
+            if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
+                problems.append(f"the {name} job has no other write permission")
     text = chr(10).join(lines)
-    if text.count("pin_mirror.py mirror") != 1 or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|" + re.escape(BUILD_WORKFLOW[:-4]), text):
-        problems.append("the pin renewal only runs pin_mirror.py, opens an issue and starts no build")
-    for number in job:
-        action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
-        if action and not action[1].startswith("actions/checkout@"):
-            problems.append(f"the mirror job uses only checkout, not {action[1]}")
-        if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
-            problems.append("the mirror job has no other write permission")
+    if (text.count("pin_mirror.py mirror") != 1 or text.count("pin_mirror.py farm") != 1
+            or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|" + re.escape(BUILD_WORKFLOW[:-4]), text)):
+        problems.append("the pin renewal only runs pin_mirror.py and build/farm-build, opens an issue and starts no build")
     if problems:
-        return set(), [f"{job.start + 1}: {problem}" for problem in problems]
-    return {environment[0], token[0]}, []
+        return set(), [f"1: {problem}" for problem in problems]
+    return allowed, []
 
 
 def weekly_problems(lines: list[str]) -> list[str]:
@@ -420,8 +438,10 @@ def nightly_problems(lines: list[str]) -> list[str]:
 def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False, promote: bool = False,
          weekly: bool = False, pin: bool = False, nightly: bool = False) -> list[str]:
     lines = code_lines(text)
-    allowed_lines, found = signing_exception(lines) if build else (set(), [])
-    runner_lines, problems = runner_exception(lines) if build else (set(), [])
+    allowed_lines, found = (signing_exception(lines) if build
+                            else signing_exception(lines, FARM_SIGNING_JOB, FARM_SIGNING_ENVIRONMENT, FARM_SIGNING_SECRET) if pin
+                            else (set(), []))
+    runner_lines, problems = runner_exception(lines) if build or pin else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems
     publishing, problems = (call_exception(lines) if build else publish_exception(lines) if publish
                             else promote_exception(lines) if promote

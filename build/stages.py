@@ -291,56 +291,14 @@ def catalogue_files(context) -> list[tuple[str, Path]]:
     return files
 
 
-def ports_make_conf(custom: dict) -> str:
-    lines = ["# Written by build/stages.py from lock.json.", "ALLOW_UNSUPPORTED_SYSTEM=yes", "IGNORE_OSVERSION=yes",
-             "DEFAULT_VERSIONS=\tssl=base", "OPTIONS_UNSET+=\tDOCS EXAMPLES"]
-    for origin, port in sorted(custom.items()):
-        name = origin.replace("/", "_")
-        for key, variable in (("set", "SET_FORCE"), ("unset", "UNSET_FORCE")):
-            if port.get(key):
-                lines.append(f"{name}_{variable}=\t{' '.join(port[key])}")
-    return "\n".join(lines) + "\n"
-
-
-def option_problems(origin: str, port: dict, built: dict) -> list[str]:
-    """`built` is what the package says it was built with; every wanted option must be there."""
-    wrong = [f"{origin}: option {name} is not on" for name in port.get("set", []) if built.get(name) != "on"]
-    return wrong + [f"{origin}: option {name} is on" for name in port.get("unset", []) if built.get(name) == "on"]
-
-
 def deps(context) -> None:
+    """The third-party packages check resolved, every one from the locked repository (our farm) and checked against it."""
     require_builder(context)
     target = fresh(context.out / "deps")
     print(f"  downloading {len(record(context, 'check')['packages'])} packages", flush=True)
     for name, path in catalogue_files(context):
         link(path, target / name)
-    custom = context.lock["custom_ports"]
-    built = []
-    if custom:
-        ports = context.ensure_ports()
-        work = fresh(context.work / "custom-ports")
-        (work / "make.conf").write_text(ports_make_conf(custom), encoding="utf-8", newline="\n")
-        output = fresh(work / "out")
-        run_logged(["sh", GUEST / "ports.sh", ports, work / "make.conf", work, output, context.cache / "distfiles", *sorted(custom)],
-                   context.logs / "custom-ports.log", "our own builds of third-party ports",
-                   r"^(build/ports:|===>  (Building|Installing|Registering) |\*\*\*)", context.pkg_environment())
-        known = {entry["name"] for entry in record(context, "check")["packages"]} | {port["package"] for port in custom.values()}
-        problems = []
-        for origin, port in sorted(custom.items()):
-            found = [p for p in output.glob("*.pkg") if query(p, "%n") == port["package"]]
-            if len(found) != 1:
-                raise ValueError(f"{origin}: expected one package {port['package']}, found {len(found)}")
-            options = dict(line.split(" ", 1) for line in query(found[0], "%Ok %Ov").splitlines())
-            problems += option_problems(origin, port, options)
-            needs = {line for line in query(found[0], "%dn").splitlines() if line}
-            problems += [f"{origin}: runs with {name}, which is not in the set (add it to its runtime list in lock.json)"
-                         for name in sorted(needs - known)]
-            shutil.copyfile(found[0], target / found[0].name)
-            built.append({"origin": origin, "file": found[0].name, "options_on": sorted(k for k, v in options.items() if v == "on")})
-        if problems:
-            raise ValueError("\n".join(problems))
-    write_record(context, "deps", {"packages": listing(target), "built_from_ports": built,
-                                   "ports_commit": context.lock["ports_source"]["commit"]})
+    write_record(context, "deps", {"packages": listing(target)})
 
 
 def package_version(build_id: str | None) -> str | None:
@@ -611,7 +569,7 @@ def iso(context) -> None:
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
                 "source": record(context, "source"), "base": {k: record(context, "base")[k] for k in
                                                                 ("version", "official", "replaced", "kernel")},
-                "third_party": record(context, "check")["packages"], "built_from_ports": record(context, "deps")["built_from_ports"],
+                "third_party": record(context, "check")["packages"], "packages_repository": {key: context.lock["packages"].get(key) for key in ("repository", "catalogue_sha256", "key_sha256")},
                 "freesense": record(context, "freesense")["packages"], "media_packages": record(context, "repo")["packages"],
                 "layers": record(context, "repo")["layers"],
                 "builder_packages": context.builder_packages()}

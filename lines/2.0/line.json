@@ -42,6 +42,12 @@
 		"promote_pub_path": "keys/freesense-2.0-promote.pub",
 		"root_json_path": "trust/root.json"
 	},
+	"farm": {
+		"environment": "packages-2.0",
+		"key_secret": "FREESENSE_2_FARM_SIGNING_KEY_B64",
+		"pub_key_path": "keys/freesense-2.0-farm.pub",
+		"keep": 3
+	},
 	"publish": {"environment": "publish-2.0"},
 	"schemas": {
 		"release": "freesense.v2-release/v1",

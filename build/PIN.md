@@ -36,6 +36,9 @@ index.json                           {"sets": [the newest three, newest first]}
 sets/<set>/pin.json                  id, catalogue sha256, key fingerprint, every file with sha256 and size (written last)
 sets/<set>/packagesite.pkg
 sets/<set>/Hashed/<package>.pkg      the appliance packages (no -dbg, -lib32, -tests, src)
+sets/<set>/packages/index.json       {"farms": [the newest farm ids of the set, newest first]}
+sets/<set>/packages/<id>/            a farm built on that set: All/*.pkg, packagesite.pkg, meta.conf ...
+sets/<set>/packages/<id>/farm.json   built_at, ports commit, osversion, origins, versions, every file (written last)
 builder-image/<sha256>/<file>.qcow2.xz
 ```
 
@@ -59,22 +62,54 @@ the workflow, so builds keep using the pinned set whatever happens.
 ## Weekly renewal (`v2-pin.yml`, `scripts/ci/pin_mirror.py`)
 
 `check` reads `base_weekly`, verifies the signature and that the key is the recorded one (another key stops the renewal for the
-owner to review), and compares with the lock. Nothing newer: the job succeeds and the pin stays. A newer set: `mirror` copies it
-with the broker credential (role `v2-mirror-writer`, environment `publish-2.0`), moves the pointers and prunes; `propose` uploads
-`lock-proposal.json` and `base-provides.json` as the artifact `pin-proposal` and opens an issue. A person commits the proposal to
-`2.0` (CI checks it; `build/build check` shows whether the patch series applies to the new commit). The workflow pushes nothing and
+owner to review), and compares with the lock; it also reads the freebsd-ports main commit. Nothing newer: the job succeeds and the
+pin stays. A newer set: `mirror` copies it with the broker credential (role `v2-mirror-writer`, environment `publish-2.0`), moves
+the pointers and prunes; `seed` assembles and uploads the builder image of the new set; the farm is built, signed and uploaded
+(above); `propose` joins the parts (`scripts/ci/pin_mirror.py`: `lock-base.json`, `lock-image.json`, `lock-ports.json`,
+`lock-farm.json`, `base-provides.json`) into `lock-proposal.json`, runs `build/build check` with it, uploads the artifact
+`pin-proposal` and opens an issue that says whether the check passed. A person commits the proposal to `main` through a pull
+request (CI checks it). The workflow pushes nothing and
 starts no build (release policy R6); R2 is written only by this workflow (R7).
 
-`v2-pin.yml` is started by hand (`gh workflow run v2-pin.yml --ref 2.0`) or weekly by the stub
+`v2-pin.yml` is started by hand (`gh workflow run v2-pin.yml --ref main`) or weekly by the stub
 `scripts/ci/stubs/v2-pin-main.yml` copied to `main` (a `schedule` runs only on the default branch): Sunday 18:00 UTC, about six hours
 after FreeBSD's weekly set, alone among the 1.x schedules; it runs only when the repository variable `V2_PIN_ENABLED` is `true`.
+The farm job waits in `gate-farm` (GitHub-hosted) until the 20:00 UTC start window.
 The first run has to seed the mirror with the current pin (the set in the lock must still be what `base_weekly` publishes, or be
 supplied by a person); the builder image under `builder-image/` is seeded separately because FreeBSD no longer publishes it.
+
+## The package farm (`build/farm.py`, `build/farm-build`)
+
+Every third-party package a 2.0 build takes (PHP and its extensions, kea, strongSwan, the cloud and build host tools...)
+comes from our own farm, not from FreeBSD's `latest` catalogue. FreeBSD builds `latest` on its newest CURRENT, which
+moves ahead of our pin (95 packages built on `__FreeBSD_version` 1600033 stopped the first 2.0 website build on a 1600032
+pin), and its package builders lag the ports tree (PHP 8.6.1, a security release, sat in the ports tree for days before
+it was a package). The farm is built with poudriere on exactly the pinned base, from a pinned freebsd-ports commit.
+
+- `lines/<line>/farm.json` names the ports: every origin a build asks for (System, Optional Packages, build host,
+  `poudriere` itself), with the options we force (`set`, `unset`, `why`; openvpn, strongSwan, miniupnpd and scponly). The
+  origins are written by `build/farm-build list --write`; `build/build check` refuses a farm.json that no longer matches what
+  the sources ask for, and a farm catalogue whose packages lack a forced option or were built for a newer FreeBSD.
+- `lock.json` `packages` names the farm: `repository` (`<mirror>/sets/<set>/packages/<id>`), `catalogue_sha256` (checked by
+  the driver before anything is read) and `key_sha256` (of `keys/freesense-2.0-farm.pub`; pkg in the build VM verifies the
+  catalogue's signature with that key). `ports_source` is the commit the farm was built from.
+- `v2-pin.yml` builds it: after a newer base set (with its builder image, which the farm's jail must match), or with
+  `ports_only` for a ports fix between two pins. The farm job runs on the shared runner (gated like the build, 1.x first,
+  and in the same concurrency group as the builds); the packages of the locked farm are given to poudriere, so only what
+  changed is built again (`clean` builds everything). `sign-farm` signs it with the farm key (environment `packages-2.0`,
+  GitHub-hosted), `publish-farm` uploads it once and prunes the older farms of the set (`farm.keep` of line.json; never
+  the one the lock names). Pruning a whole set deletes its farms too.
+- Adding a dependency to a 2.0 source means: `build/farm-build list --write`, commit farm.json, run `v2-pin.yml
+  ports_only=true`, commit the proposal. Until then `build/build check` names the package that is missing.
+
+The first farm run takes hours (rust, go, qemu, php...): start it with `ignore_window=true`. Later runs build only what
+changed. Before the first farm the lock names FreeBSD's `latest` catalogue (no `key_sha256`), and check fails on the
+forced options: nothing is built from it.
 
 ## The builder image
 
 `build/assemble_builder.py` makes the builder image from the pinned set (the same catalogue the base layer is made from):
-every appliance package, `FreeBSD-kernel-generic` and `pkg` (from the locked `latest` repository) are unpacked into a tree,
+every appliance package, `FreeBSD-kernel-generic` and `pkg` (from the locked package repository, the farm) are unpacked into a tree,
 `/etc/rc` is wrapped so the first boot does what the packages' install scripts would (password and capability databases,
 `/firstboot`), and `loader.conf`, `rc.conf` and `fstab` are written.
 

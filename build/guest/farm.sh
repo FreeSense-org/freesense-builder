@@ -1,0 +1,90 @@
+#!/bin/sh
+# Build the package farm with poudriere (build/farm-build), in the throwaway builder VM.
+# Usage: farm.sh IN PORTS_URL COMMIT JOBS OUT
+# IN holds base/ (the pinned base set, the jail's world), previous/ (the packages of the locked farm, given to poudriere so
+# that only what changed is built again), make.conf and list (farm.json). OUT receives farm/ (the unsigned repository) and
+# logs/ (the logs of failed ports). Distfiles are fetched by the ports framework and checked against the pinned distinfo.
+# Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
+set -eu
+in=$1 url=$2 commit=$3 jobs=$4 out=$5
+farm=/work/farm
+data=/work/poudriere/data
+packages=$data/packages/farm-farm
+say() {
+	echo "build/farm: $* ($(date -u +%H:%M:%S))"
+}
+
+say "jail from $(find "$in/base" -name '*.pkg' | wc -l | tr -d ' ') base packages"
+if [ -d "$farm/jail" ]; then
+	chflags -R noschg "$farm/jail"
+	rm -rf "$farm/jail"
+fi
+mkdir -p "$farm/jail" "$out/logs" /usr/local/etc/poudriere.d /work/distfiles
+for package in "$in"/base/*.pkg; do
+	tar -xpf "$package" -C "$farm/jail" --numeric-owner --exclude '+*'
+done
+# What the packages' install scripts would do.
+pwd_mkdb -p -d "$farm/jail/etc" "$farm/jail/etc/master.passwd"
+cap_mkdb "$farm/jail/etc/login.conf"
+services_mkdb -q -o "$farm/jail/var/db/services.db" "$farm/jail/etc/services"
+version=$("$farm/jail/bin/freebsd-version" -u)
+
+say "ports tree $commit"
+rm -rf "$farm/ports"
+git init -q "$farm/ports"
+git -C "$farm/ports" fetch -q --depth 1 "$url" "$commit"
+git -C "$farm/ports" checkout -q FETCH_HEAD
+
+builders=$((jobs / 2))
+[ "$builders" -ge 2 ] || builders=2
+cat > /usr/local/etc/poudriere.conf <<EOF
+ZPOOL=work
+ZROOTFS=/poudriere
+BASEFS=/work/poudriere
+POUDRIERE_DATA=$data
+DISTFILES_CACHE=/work/distfiles
+FREEBSD_HOST=https://download.FreeBSD.org
+USE_TMPFS=no
+NOLINUX=yes
+PARALLEL_JOBS=$builders
+ALLOW_MAKE_JOBS=yes
+CHECK_CHANGED_OPTIONS=verbose
+CHECK_CHANGED_DEPS=yes
+ATOMIC_PACKAGE_REPOSITORY=no
+KEEP_OLD_PACKAGES=no
+BUILDER_HOSTNAME=freesense-farm
+EOF
+{
+	cat "$in/make.conf"
+	echo "MAKE_JOBS_NUMBER_LIMIT=4"
+} > /usr/local/etc/poudriere.d/farm-make.conf
+
+poudriere jail -d -j farm -y > /dev/null 2>&1 || :
+poudriere ports -d -p farm -y > /dev/null 2>&1 || :
+poudriere jail -c -j farm -v "$version" -a amd64 -m null -M "$farm/jail"
+poudriere ports -c -p farm -m null -M "$farm/ports"
+
+rm -rf "$packages"
+mkdir -p "$packages/All"
+given=$(find "$in/previous" -name '*.pkg' | wc -l | tr -d ' ')
+[ "$given" = 0 ] || cp "$in"/previous/*.pkg "$packages/All/"
+say "$given packages of the locked farm given to poudriere; $(wc -l < "$in/list" | tr -d ' ') ports, $builders builders"
+# Packages that nothing on the list needs any more go first; poudriere decides what to build again.
+poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
+
+status=0
+poudriere bulk -j farm -p farm -f "$in/list" || status=$?
+logs=$data/logs/bulk/farm-farm/latest
+if [ -d "$logs/logs/errors" ]; then
+	cp "$logs"/logs/errors/*.log "$out/logs/" 2>/dev/null || :
+fi
+for kind in failed skipped ignored; do
+	[ ! -s "$logs/.poudriere.ports.$kind" ] || { echo "build/farm: $kind:"; cat "$logs/.poudriere.ports.$kind"; }
+done
+if [ "$status" != 0 ]; then
+	say "poudriere bulk failed ($status); the logs of the failed ports are in logs/"
+	exit "$status"
+fi
+mkdir -p "$out/farm"
+cp -RL "$packages"/. "$out/farm/"
+say "$(find "$out/farm/All" -name '*.pkg' | wc -l | tr -d ' ') packages"

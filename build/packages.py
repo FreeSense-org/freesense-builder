@@ -84,24 +84,35 @@ def requirements(workspace: Path, php: dict) -> tuple[dict, list]:
     return ours, wanted
 
 
-def with_custom_ports(ours: dict, wanted: list, custom: dict) -> tuple[dict, list]:
-    """Third-party ports we build with our own options: not taken from the catalogue, but what they run with is."""
-    ours = dict(ours)
-    wanted = list(wanted)
-    for origin, port in sorted(custom.items()):
-        ours[port["package"]] = origin
-        wanted += [(name, origin, "", "", "") for name in port.get("runtime", [])]
-    return ours, wanted
-
-
 def with_optional_support(wanted: list, support: dict) -> list:
     """Base packages the Base layer carries for the Optional Packages (an Optional package cannot add base packages to an
     installed system): asked for like any other, so the layer and the image closure include them and what they need."""
     return wanted + [(name, "optional_support", "", "", "") for name in sorted(support)]
 
 
-def repository_conf(url: str) -> str:
-    return f'Locked: {{ url: "{url}", signature_type: "fingerprints", fingerprints: "/usr/share/keys/pkg", enabled: yes }}\n'
+# Where a build VM keeps the farm's public key before the build tree is unpacked (vm.guest_script).
+GUEST_FARM_KEY = "/root/repos/farm.pub"
+
+
+def farm_key(lock: dict) -> str:
+    """The public key of the farm lock.json `packages` names, checked against its key_sha256; "" for FreeBSD's catalogue."""
+    entry = lock["packages"]
+    if not entry.get("key_sha256"):
+        return ""
+    import hashlib
+    path = release_line.active().root / release_line.active().data["farm"]["pub_key_path"]
+    text = path.read_bytes()
+    if hashlib.sha256(text).hexdigest() != entry["key_sha256"]:
+        raise ValueError(f"{path.name} is not the key lock.json packages.key_sha256 names")
+    return text.decode("ascii")
+
+
+def repository_conf(entry: dict, key_path: str = GUEST_FARM_KEY) -> str:
+    """The one repository a build installs third-party packages from (lock.json `packages`). Our farm is verified with
+    its public key at key_path; FreeBSD's catalogue (before the first farm) with the keys FreeBSD ships."""
+    if entry.get("key_sha256"):
+        return f'Locked: {{ url: "{entry["repository"]}", signature_type: "pubkey", pubkey: "{key_path}", enabled: yes }}\n'
+    return f'Locked: {{ url: "{entry["repository"]}", signature_type: "fingerprints", fingerprints: "/usr/share/keys/pkg", enabled: yes }}\n'
 
 
 def version_key(version: str) -> tuple:

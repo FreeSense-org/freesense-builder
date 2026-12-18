@@ -20,6 +20,7 @@ import subprocess
 import time
 
 import line as release_line
+import packages as pkglib
 import source
 
 GIB = 1024 ** 3
@@ -120,8 +121,9 @@ def archive(target: Path, root: Path, names: list[str], exclude: tuple = ()) -> 
     return target
 
 
-def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bool, body: str) -> str:
-    """user-data: runs once as root, before the image's first-boot upgrade, which is switched off first."""
+def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bool, body: str, trust: str = "") -> str:
+    """user-data: runs once as root, before the image's first-boot upgrade, which is switched off first. `repository` is
+    the pkg configuration of lock.json packages (packages.repository_conf) and `trust` the farm's public key it names."""
     setup = [
         "#!/bin/sh",
         "exec </dev/null >/dev/ttyu0 2>&1",
@@ -151,7 +153,10 @@ def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bo
         setup += ["mkdir -p /work"]
     if packages:
         setup += ["mkdir -p /root/repos",
-                  f"printf '%s\\n' {shlex.quote(repository)} > /root/repos/Locked.conf",
+                  f"printf '%s\\n' {shlex.quote(repository)} > /root/repos/Locked.conf"]
+        if trust:
+            setup += [f"printf '%s' {shlex.quote(trust)} > {pkglib.GUEST_FARM_KEY}"]
+        setup += [
                   f"REPOS_DIR=/root/repos IGNORE_OSVERSION=yes ASSUME_ALWAYS_YES=yes pkg install -y {' '.join(packages)} >/root/pkg.log 2>&1"
                   " || { tail -20 /root/pkg.log; return 70; }",
                   f"pkg query '%n-%v' {' '.join(packages)} > /work/builder-packages.txt"]
@@ -371,11 +376,11 @@ def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -
             "return $status",
         ])
         disks = {"fstree": (tree, True), "fsin": (incoming, True), "fsgiven": (extra, True), "fsout": (outgoing, False)}
-        repository = f'Locked: {{ url: "{lock["packages"]["repository"]}", signature_type: "fingerprints", ' \
-                     'fingerprints: "/usr/share/keys/pkg", enabled: yes }'
+        repository = pkglib.repository_conf(lock["packages"])
+        trust = pkglib.farm_key(lock)
         try:
             boot(directory, base, disks,
-                 lambda nonce: guest_script(nonce, repository, host_packages, True, body),
+                 lambda nonce: guest_script(nonce, repository, host_packages, True, body, trust),
                  80, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 5.5 * 3600), live=directory / LIVE)
         finally:
             collect(outgoing, context.work)

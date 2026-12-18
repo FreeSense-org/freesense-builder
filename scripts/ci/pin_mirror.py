@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Keep the pinned FreeBSD base package set in our own R2 and propose the next pin (2.0 only).
 
-usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR
+usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR [--output DIR]
        pin_mirror.py mirror   --lock lines/<line>/lock.json --work DIR          (needs the broker credential; only v2-pin.yml)
-       pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --output DIR
-       pin_mirror.py image    --lock lines/<line>/lock.json --work DIR --image FILE.qcow2.xz   (needs the broker credential)
+       pin_mirror.py image    --lock lines/<line>/lock.json --work DIR --image FILE.qcow2.xz --output DIR   (broker credential)
+       pin_mirror.py apply    --lock lines/<line>/lock.json --work DIR --proposal DIR
+       pin_mirror.py farm     --lock lines/<line>/lock.json --work DIR --repository DIR --output DIR      (broker credential)
+       pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --proposal DIR --output DIR
 
 `plan` reads FreeBSD's base_weekly catalogue, verifies its signature, and says whether it is newer than the set the lock
 pins (and whether our mirror already holds it). Nothing newer is not a failure: the pin stays.
@@ -14,11 +16,20 @@ deletes the sets older than the newest PIN_KEEP (build/pinset.py) - under pin/fr
 pins, and nothing else in R2. `propose` writes what lock.json and base-provides.json should become; a person commits it to
 the 2.0 branch (CI checks it like every change) - this workflow never pushes and never starts a build.
 
+The parts of a proposal are fragments: lock-base.json (freebsd_base, freebsd_source) and base-provides.json from `plan` when a
+newer set exists, lock-ports.json (ports_source: freebsd-ports main now) from `plan` always, lock-image.json (builder_image)
+from `image`, lock-farm.json (packages) from `farm`. `apply` writes them into the lock of a job's checkout, so the jobs after
+`plan` build with the proposed pin; `propose` joins them into lock-proposal.json.
+`farm` writes a signed farm repository (build/farm-build, build/sign-repo) once to sets/<set>/packages/<id>/ (id: the start of
+its catalogue's sha256), farm.json last, then moves sets/<set>/packages/index.json and deletes the farms of that set older
+than the newest `farm.keep` of line.json, never the one the lock names. Pruning a whole set deletes its farms too.
+
 The credential is the broker's role v2-mirror-writer (docs/credential-broker.md), issued to v2-pin.yml dispatched on the 2.0 branch.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,6 +45,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "build"))
+import farm  # noqa: E402
 import pinset  # noqa: E402
 import publish  # noqa: E402
 import record_base  # noqa: E402
@@ -46,6 +58,9 @@ KEY_PREFIX = LINE.data["r2"]["pin_prefix"].split("/")[0]
 SETS = f"{pinset.PREFIX}/sets"
 ATTEMPTS = 4
 GITHUB = "https://api.github.com/repos/freebsd/freebsd-src"
+PORTS_GITHUB = "https://api.github.com/repos/freebsd/freebsd-ports"
+FARM_KEEP = LINE.data["farm"]["keep"]
+FRAGMENTS = ("lock-base.json", "lock-ports.json", "lock-image.json", "lock-farm.json")
 STAMP = re.compile(r"[0-9]+\.snap([0-9]{14})")
 
 
@@ -241,10 +256,15 @@ def renew(lock: dict, archive: Path, entries: list[dict], fingerprint: str, work
     lines.append(f"- current is {max(kept)}; the sets kept: {', '.join(sorted(kept, reverse=True))}")
     for old in doomed:
         old_description = read_description(old, entry, reader)
+        farms = farm_ids(entry, old, reader)
+        for identifier in farms:
+            delete_farm(entry, old, identifier, session, run, reader)
+        if farms:
+            delete(key_of(old, "packages/index.json"), session, run)
         for item in old_description["files"]:
             delete(key_of(old, item["path"]), session, run)
         delete(key_of(old, "pin.json"), session, run)
-        lines.append(f"- pruned set {old} ({len(old_description['files'])} files)")
+        lines.append(f"- pruned set {old} ({len(old_description['files'])} files, {len(farms)} farm(s))")
     lines += [f"- WARNING: {warning}" for warning in warnings]
     return lines
 
@@ -267,20 +287,148 @@ def github_json(url: str):
         return json.loads(response.read())
 
 
-def propose(lock: dict, archive: Path, entries: list[dict], fingerprint: str, destination: Path, fetch_json=github_json) -> list[str]:
-    """What a commit on the 2.0 branch changes: freebsd_base set fields, freebsd_source, base-provides.json."""
+def base_fragment(lock: dict, archive: Path, entries: list[dict], fingerprint: str, destination: Path, fetch_json=github_json) -> list[str]:
+    """lock-base.json (freebsd_base set fields, freebsd_source) and base-provides.json for a newer set."""
     identifier = pinset.set_id(entries)
     commit, osversion = snapshot_commit(entries, fetch_json)
     destination.mkdir(parents=True, exist_ok=True)
     fields = {"freebsd_base": {"set": identifier, "version": f"{lock['freebsd_base']['version'].split('.')[0]}.snap{identifier}", "catalogue_sha256": source.sha256(archive),
                                "key_sha256": fingerprint},
               "freebsd_source": {"commit": commit, "osversion": osversion}}
-    (destination / "lock-proposal.json").write_text(json.dumps(fields, indent=1) + "\n", encoding="utf-8", newline="\n")
+    (destination / "lock-base.json").write_text(json.dumps(fields, indent=1) + "\n", encoding="utf-8", newline="\n")
     provides = {"comment": "Written by record_base.py from the pinned base package set (lock.json freebsd_base).",
                 "freebsd_commit": commit, "base_catalogue_sha256": fields["freebsd_base"]["catalogue_sha256"], "set": identifier,
                 "packages": record_base.record(entries)}
     (destination / "base-provides.json").write_text(json.dumps(provides, indent=1) + "\n", encoding="utf-8", newline="\n")
     return [f"- proposed pin: set {identifier}, freebsd-src {commit[:12]} (__FreeBSD_version {osversion}), {len(provides['packages'])} packages"]
+
+
+def ports_fragment(destination: Path, fetch_json=github_json) -> str:
+    """lock-ports.json: the newest freebsd-ports main commit, the tree the farm builds from."""
+    commit = fetch_json(f"{PORTS_GITHUB}/commits/main")["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError(f"freebsd-ports main is not a commit: {commit!r}")
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "lock-ports.json").write_text(json.dumps({"ports_source": {"commit": commit}}, indent=1) + "\n",
+                                                 encoding="utf-8", newline="\n")
+    return commit
+
+
+def merged(lock: dict, proposal: Path) -> dict:
+    """The lock with every fragment of the proposal written into it, section by section."""
+    lock = json.loads(json.dumps(lock))
+    for name in FRAGMENTS:
+        path = proposal / name
+        if not path.is_file():
+            continue
+        for section, values in json.loads(path.read_text(encoding="utf-8")).items():
+            if section not in lock or not isinstance(values, dict):
+                raise ValueError(f"{name}: {section} is not a section of the lock")
+            if section == "packages":
+                lock[section] = dict(values)
+            else:
+                lock[section].update(values)
+    return lock
+
+
+def apply(lock_path: Path, proposal: Path) -> list[str]:
+    """Write the proposal into a job's checkout: the lock and, with a newer set, base-provides.json."""
+    lock = merged(json.loads(lock_path.read_text(encoding="utf-8")), proposal)
+    lock_path.write_text(json.dumps(lock, indent="\t") + "\n", encoding="utf-8", newline="\n")
+    applied = [name for name in FRAGMENTS if (proposal / name).is_file()]
+    if (proposal / "base-provides.json").is_file():
+        (lock_path.parent / "base-provides.json").write_bytes((proposal / "base-provides.json").read_bytes())
+        applied.append("base-provides.json")
+    return [f"- applied {', '.join(applied) or 'nothing'}"]
+
+
+def farm_index_key(identifier: str) -> str:
+    return key_of(identifier, "packages/index.json")
+
+
+def farm_ids(lock_entry: dict, identifier: str, reader=public_json) -> list[str]:
+    found = reader(f"{lock_entry['mirror']}/sets/{identifier}/packages/index.json")
+    ids = found.get("farms", []) if found else []
+    if any(not re.fullmatch(r"[0-9a-f]{16}", value) for value in ids):
+        raise ValueError(f"sets/{identifier}/packages/index.json names something that is not a farm id")
+    return ids
+
+
+def delete_farm(lock_entry: dict, identifier: str, farm: str, session: PinSession, run=publish.aws, reader=public_json) -> None:
+    """Every file farm.json lists, then farm.json itself."""
+    description = reader(f"{lock_entry['mirror']}/sets/{identifier}/packages/{farm}/farm.json")
+    if description is None:
+        return
+    for item in description["files"]:
+        delete(key_of(identifier, f"packages/{farm}/{item['path']}"), session, run)
+    delete(key_of(identifier, f"packages/{farm}/farm.json"), session, run)
+
+
+def farm_files(repository: Path) -> list[tuple[str, Path, str]]:
+    """(path below the farm, file, sha256): the packages and the signed catalogue files of a repository."""
+    files = []
+    for file in sorted(repository.rglob("*")):
+        if file.is_file() and file.name != "farm.json":
+            path = file.relative_to(repository).as_posix()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~@,-]*(/[A-Za-z0-9][A-Za-z0-9._+~@,-]*)*", path):
+                raise ValueError(f"unexpected file in the farm repository: {path!r}")
+            files.append((path, file, source.sha256(file)))
+    if not any(path == "packagesite.pkg" for path, _, _ in files):
+        raise ValueError("the farm repository has no packagesite.pkg")
+    return files
+
+
+def publish_farm(lock: dict, repository: Path, record: dict, destination: Path, session: PinSession, run=publish.aws,
+                 reader=public_json, key_path: Path | None = None) -> list[str]:
+    """Upload the signed farm once (farm.json last), move the set's farm index, prune, and write lock-farm.json."""
+    entry = lock["freebsd_base"]
+    identifier = entry["set"]
+    files = farm_files(repository)
+    catalogue_sha256 = dict((path, digest) for path, _, digest in files)["packagesite.pkg"]
+    farm_id = farm.farm_id(catalogue_sha256)
+    prefix = f"packages/{farm_id}"
+    for path, file, digest in files:
+        publish.put_immutable(key_of(identifier, f"{prefix}/{path}"), file, digest, session, run, say)
+    description = {**record, "catalogue_sha256": catalogue_sha256,
+                   "files": [{"path": path, "sha256": digest, "size": file.stat().st_size} for path, file, digest in files]}
+    with tempfile.TemporaryDirectory(prefix="freesense-farm.") as directory:
+        written = Path(directory) / "farm.json"
+        written.write_text(json.dumps(description, indent=1) + "\n", encoding="utf-8", newline="\n")
+        publish.put_immutable(key_of(identifier, f"{prefix}/farm.json"), written, source.sha256(written), session, run, say)
+    held = farm_ids(entry, identifier, reader)
+    ordered = [farm_id, *[value for value in held if value != farm_id]]
+    locked = lock["packages"].get("catalogue_sha256")
+    keep_also = farm.farm_id(locked) if locked and f"/sets/{identifier}/" in lock["packages"]["repository"] else None
+    kept = ordered[:FARM_KEEP] + ([keep_also] if keep_also in ordered[FARM_KEEP:] else [])
+    put_replace(farm_index_key(identifier), (json.dumps({"schema": "freesense.farm-index/v1", "farms": kept}, indent=1) + "\n").encode(),
+                session, run)
+    lines = [f"- farm {farm_id} of set {identifier}: {len(files)} files, {sum(file.stat().st_size for _, file, _ in files) // (1 << 20)} MiB"]
+    for old in ordered:
+        if old not in kept:
+            delete_farm(entry, identifier, old, session, run, reader)
+            lines.append(f"- pruned farm {old}")
+    key = (key_path or LINE.root / LINE.data["farm"]["pub_key_path"]).read_bytes()
+    fragment = {"packages": {"repository": farm.repository_url(entry, identifier, catalogue_sha256),
+                             "catalogue_sha256": catalogue_sha256, "key_sha256": hashlib.sha256(key).hexdigest()}}
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "lock-farm.json").write_text(json.dumps(fragment, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return lines
+
+
+def proposal_document(proposal: Path, destination: Path) -> list[str]:
+    """lock-proposal.json: every fragment joined, section by section; base-provides.json beside it."""
+    joined: dict = {}
+    for name in FRAGMENTS:
+        if (proposal / name).is_file():
+            for section, values in json.loads((proposal / name).read_text(encoding="utf-8")).items():
+                joined.setdefault(section, {}).update(values)
+    if not joined:
+        raise ValueError("the proposal has no fragment")
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "lock-proposal.json").write_text(json.dumps(joined, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if (proposal / "base-provides.json").is_file():
+        (destination / "base-provides.json").write_bytes((proposal / "base-provides.json").read_bytes())
+    return [f"- lock.json changes: {', '.join(sorted(joined))}"]
 
 
 def builder_entry(lock: dict, image: Path) -> dict:
@@ -300,22 +448,37 @@ def seed_image(lock: dict, image: Path, session: PinSession, run=publish.aws) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "mirror", "propose", "image"))
+    parser.add_argument("command", choices=("plan", "mirror", "image", "apply", "farm", "propose"))
     parser.add_argument("--lock", type=Path, default=LINE.directory / "lock.json", help="default: lines/<line>/lock.json")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--proposal", type=Path, help="apply, propose: the folder of the fragments")
     parser.add_argument("--image", type=Path, help="image: the builder image (.qcow2.xz) to upload")
+    parser.add_argument("--repository", type=Path, help="farm: the signed farm repository")
+    parser.add_argument("--record", type=Path, help="farm: farm-record.json of build/farm-build")
     args = parser.parse_args()
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
+    if args.command == "apply":
+        summary(apply(args.lock, args.proposal))
+        return
+    if args.command == "propose":
+        summary([f"## {LINE.name} pin proposal", *proposal_document(args.proposal, args.output)])
+        return
     if args.command == "image":
-        if not args.image or not args.image.is_file():
-            raise ValueError("image needs --image FILE.qcow2.xz")
+        if not args.image or not args.image.is_file() or not args.output:
+            raise ValueError("image needs --image FILE.qcow2.xz and --output DIR")
         found = seed_image(lock, args.image, PinSession(dict(os.environ)))
         summary([f"## {LINE.name} builder image", "- lines/2.0/lock.json builder_image becomes (keep `url` out, the mirror is the source):",
                  "```json", json.dumps(found, indent=1), "```"])
-        if args.output:
-            args.output.mkdir(parents=True, exist_ok=True)
-            (args.output / "builder-image.json").write_text(json.dumps(found, indent=1) + chr(10), encoding="utf-8")
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "lock-image.json").write_text(json.dumps({"builder_image": found}, indent=1) + chr(10), encoding="utf-8")
+        return
+    if args.command == "farm":
+        if not args.repository or not args.record or not args.output:
+            raise ValueError("farm needs --repository DIR, --record FILE and --output DIR")
+        record = json.loads(args.record.read_text(encoding="utf-8"))
+        summary([f"## {LINE.name} package farm",
+                 *publish_farm(lock, args.repository, record, args.output, PinSession(dict(os.environ)))])
         return
     entry = lock["freebsd_base"]
     archive, entries, fingerprint = upstream(entry, args.work)
@@ -328,6 +491,11 @@ def main() -> None:
     output("newer", str(verdict["newer"]).lower())
     output("needs_mirror", str(verdict["needs_mirror"]).lower())
     output("set", verdict["set"])
+    if args.command == "plan":
+        destination = args.output or args.work / "proposal"
+        commit = ports_fragment(destination)
+        output("ports_commit", commit)
+        lines.append(f"- freebsd-ports main is {commit[:12]} (the lock has {lock['ports_source']['commit'][:12]})")
     if not verdict["newer"] and not verdict["needs_mirror"]:
         lines.append("- nothing newer than the pin and the pinned set is in the mirror: the pin stays")
         summary(lines)
@@ -337,6 +505,8 @@ def main() -> None:
                          f"({verdict['catalogue_sha256']}); the pinned set must be supplied by a person")
     if args.command == "plan":
         lines.append("- a newer set exists" + ("; our mirror has it" if verdict["mirrored"] else "; our mirror does not have it yet"))
+        if verdict["newer"]:
+            lines += base_fragment(lock, archive, entries, fingerprint, args.output or args.work / "proposal")
     elif args.command == "mirror":
         if not verdict["needs_mirror"]:
             lines.append("- the mirror already holds that set")
@@ -349,8 +519,6 @@ def main() -> None:
             lines += [f"- FAILED: {error}", "- the current pin stays: current.json, index.json and lock.json were not changed"]
             summary(lines)
             raise
-    elif verdict["newer"]:
-        lines += propose(lock, archive, entries, fingerprint, args.output or args.work / "proposal")
     summary(lines)
 
 

@@ -19,6 +19,7 @@ BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
 import line  # noqa: E402
+import farm  # noqa: E402
 import packages  # noqa: E402
 import record_optional  # noqa: E402
 import repack  # noqa: E402
@@ -186,34 +187,92 @@ class ResolveTests(unittest.TestCase):
         self.assertIn("php86", result["catalogue"])
 
 
-class CustomPortTests(unittest.TestCase):
-    def test_custom_ports_are_ours_and_their_runtime_packages_come_from_the_catalogue(self):
-        custom = {"security/vpn": {"package": "vpn", "runtime": ["lib"]}}
-        ours, wanted = packages.with_custom_ports({}, [("vpn", "port", ">=", "1.0", "security/vpn")], custom)
-        lock = {**LOCK, "custom_ports": custom}
-        result = packages.resolve(ours, wanted, {"vpn": entry(), "lib": entry()}, lock, {"packages": [], "shlibs": []})
-        self.assertEqual([], result["errors"])
-        self.assertEqual({"lib"}, set(result["catalogue"]))
-        self.assertEqual("security/vpn", result["built"]["vpn"])
+class FarmTests(unittest.TestCase):
+    """The package farm (build/farm.py): what it builds, with which options, and how a build trusts it."""
 
-    def test_every_custom_port_is_one_the_system_runs_with_and_options_do_not_contradict(self):
-        wanted = {name for name, *_ in packages.requirements(COMPONENT.parent, LOCK["php"])[1]}
-        for origin, port in LOCK["custom_ports"].items():
-            self.assertIn(port["package"], wanted, origin)
-            self.assertFalse(set(port["set"]) & set(port["unset"]), origin)
+    def test_the_options_of_the_former_custom_ports_are_kept_and_do_not_contradict(self):
+        ports = farm.load()
+        self.assertEqual([], farm.shape_problems(ports))
+        self.assertNotIn("custom_ports", LOCK)
         # What the appliance uses and the stock packages lack.
-        self.assertLessEqual({"EAPRADIUS", "XAUTH"}, set(LOCK["custom_ports"]["security/strongswan"]["set"]))
-        self.assertIn("CHROOT", LOCK["custom_ports"]["shells/scponly"]["set"])
+        self.assertLessEqual({"EAPRADIUS", "XAUTH"}, set(ports["origins"]["security/strongswan"]["set"]))
+        self.assertIn("CHROOT", ports["origins"]["shells/scponly"]["set"])
+        self.assertLessEqual({"ASYNC_PUSH", "X509ALTUSERNAME"}, set(ports["origins"]["security/openvpn"]["set"]))
+        self.assertIn("CHECK_PORTINUSE", ports["origins"]["net/miniupnpd"]["set"])
+        # The farm builds its own tools and pkg itself, which signs and installs its repository.
+        self.assertLessEqual({"ports-mgmt/pkg", "ports-mgmt/poudriere", "lang/php86"}, set(ports["origins"]))
 
-    def test_make_conf_and_the_check_of_built_options(self):
-        custom = {"security/strongswan": {"package": "strongswan", "set": ["XAUTH", "VSTR"], "unset": ["SMP"]}}
-        text = stages.ports_make_conf(custom)
+    def test_shape_problems(self):
+        self.assertEqual(["origins must name the ports to build"], farm.shape_problems({"origins": {}}))
+        found = farm.shape_problems({"origins": {"not an origin": {}, "net/a": {"set": ["X"]}, "net/b": {"set": ["X"], "unset": ["X"], "why": "w"},
+                                                 "net/c": {"set": ["lower"], "why": "w"}, "net/d": {"other": 1}}})
+        self.assertEqual(["not an origin: not a port origin", "net/a: options need a why", "net/b: an option is both set and unset",
+                          "net/c: set lists something that is not an option name", "net/d: only packages, set, unset and why are allowed"],
+                         found)
+
+    def test_make_conf_builds_with_base_openssl_our_php_and_the_forced_options(self):
+        text = farm.make_conf({"origins": {"security/strongswan": {"set": ["XAUTH", "VSTR"], "unset": ["SMP"], "why": "w"},
+                                           "net/cloud-init@py312": {}}}, LOCK)
+        self.assertIn("DEFAULT_VERSIONS+=\tssl=base php=8.6\n", text)
         self.assertIn("security_strongswan_SET_FORCE=\tXAUTH VSTR\n", text)
         self.assertIn("security_strongswan_UNSET_FORCE=\tSMP\n", text)
-        port = custom["security/strongswan"]
-        self.assertEqual([], stages.option_problems("o", port, {"XAUTH": "on", "VSTR": "on", "SMP": "off"}))
-        self.assertEqual(["o: option VSTR is not on", "o: option SMP is on"],
-                         stages.option_problems("o", port, {"XAUTH": "on", "SMP": "on"}))
+        self.assertNotIn("cloud-init", text)
+        self.assertEqual("net/a\nnet/b@x\n", farm.bulk_list({"origins": {"net/b@x": {}, "net/a": {}}}))
+
+    def test_derive_maps_names_to_origins_with_their_flavor_and_skips_ours_and_the_base(self):
+        catalogue = {"git-lite": {"origin": "devel/git", "annotations": {"flavor": "lite"}}, "kea": {"origin": "net/kea"},
+                     "kea-shell": {"origin": "net/kea"}}
+        wanted = [("git-lite", "host", ""), ("kea", "system", "net/kea"), ("kea-shell", "system", ""), ("ours", "system", ""),
+                  ("FreeBSD-runtime", "system", ""), (packages.FILE_DEPENDENCY + "net/haproxy", "optional", "net/haproxy"),
+                  (packages.FILE_DEPENDENCY + "www/helper", "optional", "www/helper"), ("nowhere", "optional", "")]
+        derived, unknown = farm.derive({"ours": "sysutils/ours", "helper": "www/helper"}, wanted, [{}, catalogue],
+                                       {"packages": ["FreeBSD-runtime"]})
+        self.assertEqual({"devel/git@lite": ["git-lite"], "net/haproxy": [], "net/kea": ["kea", "kea-shell"]}, derived)
+        self.assertEqual(["nowhere (asked for by optional) is in no catalogue; name its origin in farm.json by hand"], unknown)
+
+    def test_a_stale_farm_json_is_refused_and_an_update_keeps_the_options(self):
+        current = {"origins": {"net/kea": {"packages": ["kea"]}, "net/old": {"packages": ["old"]},
+                               "security/vpn": {"packages": ["vpn"], "set": ["A"], "why": "w"}}}
+        derived = {"net/kea": ["kea", "kea-shell"], "net/new": ["new"], "security/vpn": ["vpn"]}
+        problems = farm.stale(current, derived)
+        self.assertEqual(3, len(problems))
+        self.assertTrue(all(problem.endswith("(run build/farm-build list --write)") for problem in problems))
+        new = farm.updated(current, derived)
+        self.assertEqual([], farm.stale(new, derived))
+        self.assertEqual({"packages": ["vpn"], "set": ["A"], "why": "w"}, new["origins"]["security/vpn"])
+        self.assertNotIn("net/old", new["origins"])
+
+    def test_options_and_the_freebsd_version_are_checked_in_the_farm_catalogue(self):
+        ports = {"origins": {"security/vpn": {"set": ["A"], "unset": ["B"], "why": "w"}, "net/x@y": {"set": ["C"], "why": "w"},
+                             "net/plain": {}}}
+        catalogue = {"vpn": {"name": "vpn", "origin": "security/vpn", "options": {"A": "on", "B": "off"}},
+                     "x": {"name": "x", "origin": "net/x", "annotations": {"flavor": "y", "FreeBSD_version": "1600034"}, "options": {"C": "off"}}}
+        self.assertEqual(["net/x@y: option C is not on in x"], farm.option_problems(ports, catalogue))
+        self.assertEqual(["net/x@y: not in the farm catalogue"], farm.option_problems({"origins": {"net/x@y": {"set": ["C"], "why": "w"}}}, {}))
+        self.assertEqual(["x: built on __FreeBSD_version 1600034, newer than the pinned 1600033"],
+                         farm.osversion_problems(catalogue, 1600033))
+
+    def test_the_farm_folder_and_url_follow_the_signed_catalogue(self):
+        digest = "ab" * 32
+        self.assertEqual("abababababababab", farm.farm_id(digest))
+        self.assertEqual(f"{LOCK['freebsd_base']['mirror']}/sets/20261213060314/packages/abababababababab",
+                         farm.repository_url(LOCK["freebsd_base"], "20261213060314", digest))
+        with self.assertRaises(ValueError):
+            farm.farm_id("not a digest")
+
+    def test_a_farm_is_trusted_by_its_key_and_freebsd_by_its_fingerprints(self):
+        upstream = packages.repository_conf({"repository": "https://pkg.freebsd.org/x"})
+        self.assertIn('signature_type: "fingerprints", fingerprints: "/usr/share/keys/pkg"', upstream)
+        ours = packages.repository_conf({"repository": "https://pkg2.example/f", "key_sha256": "k"}, "/k.pub")
+        self.assertIn('url: "https://pkg2.example/f", signature_type: "pubkey", pubkey: "/k.pub"', ours)
+        self.assertEqual("", packages.farm_key({"packages": {"repository": "https://pkg.freebsd.org/x"}}))
+        with self.assertRaises((ValueError, OSError)):
+            packages.farm_key({"packages": {"repository": "r", "key_sha256": "0" * 64}})
+
+    def test_the_guest_writes_the_farm_key_before_it_installs_anything(self):
+        script = vm.guest_script("n1", "Locked: {}", ["python3"], True, "true", "-----KEY-----")
+        self.assertLess(script.index(packages.GUEST_FARM_KEY), script.index("pkg install"))
+        self.assertNotIn(packages.GUEST_FARM_KEY, vm.guest_script("n1", "Locked: {}", ["python3"], True, "true"))
 
 
 class BaseTests(unittest.TestCase):

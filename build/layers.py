@@ -88,7 +88,7 @@ def layer_key(layer: str, members: list[dict], abi: int, rules: dict, volatile: 
 
 def dependency_names(check_record: dict, lock: dict) -> list[str]:
     """The third-party packages the build takes or makes: their names only, not their versions."""
-    return sorted({entry["name"] for entry in check_record["packages"]} | {p["package"] for p in lock["custom_ports"].values()})
+    return sorted(entry["name"] for entry in check_record["packages"])
 
 
 def freesense_inputs(check_record: dict, lock: dict) -> dict:

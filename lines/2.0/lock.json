@@ -112,36 +112,6 @@
 		"url": "https://github.com/freebsd/freebsd-ports.git",
 		"commit": "68edce2ee778a82cc41138f080f66bc5b43cfbcc"
 	},
-	"custom_ports": {
-		"security/openvpn": {
-			"package": "openvpn",
-			"why": "1.2 builds --x509-username-field and async push",
-			"set": ["ASYNC_PUSH", "X509ALTUSERNAME"],
-			"unset": ["EASYRSA", "TEST"],
-			"runtime": ["liblz4", "lzo2", "pkcs11-helper"]
-		},
-		"security/strongswan": {
-			"package": "strongswan",
-			"why": "the stock package has no eap-radius or xauth-generic; options as in 1.2",
-			"set": ["CURL", "EAPDYNAMIC", "EAPRADIUS", "EAPSIMFILE", "GCM", "IKEV1", "UNBOUND", "XAUTH", "IPSECKEY", "PKCS11", "PKI", "UNITY", "VICI", "VSTR", "SWANCTL"],
-			"unset": ["EAPAKA3GPP2", "BUILTIN", "LIBC", "SMP"],
-			"runtime": ["curl", "ldns", "unbound", "vstr"]
-		},
-		"net/miniupnpd": {
-			"package": "miniupnpd",
-			"why": "the stock package does not check for ports already in use; options as in 1.2 (the port always uses pf)",
-			"set": ["CHECK_PORTINUSE", "IPV6"],
-			"unset": [],
-			"runtime": ["libpfctl"]
-		},
-		"shells/scponly": {
-			"package": "scponly",
-			"why": "the stock package has no chroot shell (scponlyc); options as in 1.2",
-			"set": ["CHROOT", "SCP", "WILDCARDS", "WINSCP"],
-			"unset": ["DEFAULT_CHDIR", "GFTP", "RSYNC", "SUBVERSION", "SVNSERVE", "UNISON"],
-			"runtime": []
-		}
-	},
 	"build_host": {
 		"packages": ["python3", "git-lite"],
 		"cloud_packages": ["qemu-tools"]

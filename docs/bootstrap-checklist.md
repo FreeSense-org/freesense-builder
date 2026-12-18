@@ -28,7 +28,11 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    `v2-promote.yml`, which moves the `devel` channel). Variable: `OPTIONAL_RELEASE_KEY_SHA256` (SHA-256 of the exact bytes of
    `keys/freesense-2.0-pkg.pub`; the publisher refuses a missing, mismatched or retired-test-key value before it asks for a
    credential). No secret: the jobs use the OIDC token (`id-token: write`) and the broker.
-5. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` and `V2_PIN_ENABLED` (only read by the scheduled
+5. **Environment `packages-2.0`.** Deployment branches: `main` only. Secret: `FREESENSE_2_FARM_SIGNING_KEY_B64` (base64 of the
+   farm's pkg signing key, `pkg key --create -t eddsa`; made by the owner, public half committed as
+   `keys/freesense-2.0-farm.pub`). Only the `sign-farm` job of `v2-pin.yml` names it; `workflow_lint.py` fails on any other
+   use. The farm key only protects build inputs: what devices install is signed with the pkg key of `signing-2.0`.
+6. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` and `V2_PIN_ENABLED` (only read by the scheduled
    stubs in `scripts/ci/stubs/`, which are not workflows here), `FREESENSE2_UPLOAD_ISO` (keeps the nightly ISO as an
    artifact). Setting a `V2_*_ENABLED` variable is not enough to start a schedule: the stubs must first be installed as
    workflows, which is its own approval (R6). A later line (2.1, 3.0) adds `signing-<line>` and `publish-<line>` with the
@@ -36,7 +40,7 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
 
 ## Runner
 
-6. **Self-hosted runner access.** The build and image jobs use `runs-on: [self-hosted, build-runner]` (labels `self-hosted`,
+7. **Self-hosted runner access.** The build and image jobs and the farm job of `v2-pin.yml` use `runs-on: [self-hosted, build-runner]` (labels `self-hosted`,
    `build-runner`; `.github/actionlint.yaml` declares the label). The runner today serves `freesense-os-base`: either an
    organisation runner group that includes the new repository, or a second registration of the same host, with the same
    labels, the same user and `$HOME/freesense2` (stage results and the quota held by `scripts/ci/runner.py`), KVM and the
@@ -48,11 +52,11 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    to that repository for the token (public repository: nothing to do; if it is private, a read token must be
    provided). The `1.x` workflows of the old repository do not look at builder runs; they keep priority only through this gate.
    The `v2-*` workflows of the old repository count as "own" for the gate (they match `workflows.prefix`) and are not
-   protected against a parallel run: disable them before the first build here (item 10).
+   protected against a parallel run: disable them before the first build here (item 11).
 
 ## Cloudflare: credential broker
 
-7. **Worker role entries.** The broker is the Worker `freesense-r2-credential-broker` (`r2-credentials.freesense.org`).
+8. **Worker role entries.** The broker is the Worker `freesense-r2-credential-broker` (`r2-credentials.freesense.org`).
    Its roles are in `broker/src/index.js` of `FreeSense-org/freesense-os-base` on `main`
    (also `broker/protocol-contract.json`, `broker/test/broker.test.js`, `docs/credential-broker.md`; the bucket names are
    `vars` in `broker/wrangler.jsonc`; `R2_PARENT_ACCESS_KEY_ID` and `R2_PARENT_SECRET_ACCESS_KEY` are the Worker's secrets and
@@ -83,18 +87,18 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
 
 ## Cut-over of line 2.0 from `freesense-os-base`
 
-8. **Product repositories' check workflows.** `freesense`, `freesense-packages`, `freesense-system-ports` and the website
+9. **Product repositories' check workflows.** `freesense`, `freesense-packages`, `freesense-system-ports` and the website
    repositories call the shared checks as `FreeSense-org/freesense-os-base/.github/workflows/v2-check.yml@2.0` and
    `v2-commit-rules.yml@2.0`. Repointing them to `FreeSense-org/freesense-builder/...@main` is a change in each of those
    repositories (the lint accepts both spellings meanwhile).
-9. **Scheduled starts.** The nightly build is the workflow `v2-nightly.yml` (20:00 UTC, only when the repository variable
+10. **Scheduled starts.** The nightly build is the workflow `v2-nightly.yml` (20:00 UTC, only when the repository variable
    `V2_NIGHTLY_ENABLED` is `true`; it builds only after a source change and publishes the images as the website download).
    Weekly release check and weekly pin renewal are stubs (`scripts/ci/stubs/`) that would be added as workflows on `main`
-   together with their variables from item 5. Enabling each is a separate decision (R6).
-10. **Old workflows.** Disable the `v2-*` workflows of `freesense-os-base` (branch `2.0`) once the first build here is
+   together with their variables from item 6. Enabling each is a separate decision (R6).
+11. **Old workflows.** Disable the `v2-*` workflows of `freesense-os-base` (branch `2.0`) once the first build here is
     published, so both repositories never publish the same line; keep its environments and secret until the retirement of
     the old broker entries. Nothing in R2, the channels or `trust/` is edited by hand (R7).
-11. **Keys and trust root.** The 2.0 pkg key pair, `keys/freesense-2.0-*.pub` and `trust/root.json` (+ `.sig`, signed with the
+12. **Keys and trust root.** The 2.0 pkg key pair, `keys/freesense-2.0-*.pub` and `trust/root.json` (+ `.sig`, signed with the
     owner's offline root key) are prepared in a separate task and are not touched here. Before the first build the committed
     public key, the environment secret of item 3 and the variable of item 4 must belong to the same key, and
     `trust/root.json` must list it as `signing`; the publisher uploads `root.json` only when its version is higher than the

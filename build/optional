@@ -116,8 +116,8 @@ def plan(workspace: Path, lock: dict, catalogue: dict, base: dict, origins: list
             raise ValueError("\n".join(result["errors"]))
         return result
 
-    shipped_ours, shipped_wanted = packages.with_custom_ports(system_ours, system_wanted, lock["custom_ports"])
-    shipped_wanted = packages.with_optional_support(shipped_wanted, lock["freebsd_base"]["optional_support"])
+    shipped_ours = system_ours
+    shipped_wanted = packages.with_optional_support(system_wanted, lock["freebsd_base"]["optional_support"])
     owned = {**shipped_ours, **ours}
     wanted = packages.by_origin(wanted, owned, catalogue)
     system = resolve(shipped_ours, shipped_wanted)
@@ -222,10 +222,9 @@ def in_vm(context, mirror: Path | None) -> None:
             "return $status",
         ])
         disks = {"fstree": (incoming, True), "fsin": (cache, True), "fsout": (outgoing, False)}
-        repository = f'Locked: {{ url: "{lock["packages"]["repository"]}", signature_type: "fingerprints", ' \
-                     'fingerprints: "/usr/share/keys/pkg", enabled: yes }'
+        repository = packages.repository_conf(lock["packages"])
         try:
-            vm.boot(directory, base, disks, lambda nonce: vm.guest_script(nonce, repository, lock["build_host"]["packages"], True, body),
+            vm.boot(directory, base, disks, lambda nonce: vm.guest_script(nonce, repository, lock["build_host"]["packages"], True, body, packages.farm_key(lock)),
                     40, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 3600))
         finally:
             results = directory / "results"

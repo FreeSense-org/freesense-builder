@@ -171,7 +171,7 @@ class Line:
 def validate(data: dict, name: str) -> None:
     if data.get("schema") != SCHEMA or data.get("line") != name:
         raise ValueError(f"lines/{name}/line.json is not a {SCHEMA} file of line {name}")
-    for section in ("branch", "source_branch", "train", "build_id", "archs", "channels", "r2", "broker", "signing", "publish",
+    for section in ("branch", "source_branch", "train", "build_id", "archs", "channels", "r2", "broker", "signing", "farm", "publish",
                     "schemas", "layers", "optional", "workspace", "workflows", "runner"):
         if section not in data:
             raise ValueError(f"lines/{name}/line.json has no {section}")

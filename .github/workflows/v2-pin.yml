@@ -1,16 +1,24 @@
 name: "2.0 FreeBSD base pin"
 
-# Keeps the pinned FreeBSD base package set in our own R2 and proposes the next pin. FreeBSD publishes the packages of the
-# base system as pkg.freebsd.org/FreeBSD:16:amd64/base_weekly (updated on Sundays) and removes old ones; the 2.0 build
-# reads them from our mirror (pin/freebsd-16-amd64/, build/pinset.py), so a build never depends on upstream still having them.
+# Keeps the pinned FreeBSD base package set and the package farm in our own R2 and proposes the next pin. FreeBSD publishes
+# the packages of the base system as pkg.freebsd.org/FreeBSD:16:amd64/base_weekly (updated on Sundays) and removes old
+# ones; the 2.0 build reads them from our mirror (pin/freebsd-16-amd64/, build/pinset.py), so a build never depends on
+# upstream still having them. Every third-party package a build takes comes from the farm (build/farm.py): built here with
+# poudriere from the freebsd-ports main commit of this run, on exactly the pinned base.
 #
-# check: read base_weekly, verify FreeBSD's signature and key, compare with lock.json and the mirror. Nothing newer and the
-#   pinned set already mirrored: stop, successfully.
+# check: read base_weekly, verify FreeBSD's signature and key, compare with lock.json and the mirror; read freebsd-ports
+#   main. The parts of the proposal (fragments, scripts/ci/pin_mirror.py) go on as an artifact.
 # mirror: a newer set exists. Copy it once to sets/<set>/ with the broker credential (role v2-mirror-writer, environment
 #   publish-2.0), move current.json and index.json, delete the sets older than the newest three (never the one the lock pins).
-# propose: write the lock.json and base-provides.json changes as an artifact and open an issue. A person commits them to the
-#   2.0 branch like any change; this workflow pushes nothing and never starts a build (release-policy.md, R6).
+# seed: with a newer set (or seed_image), assemble the builder image from it, boot it, upload it once to builder-image/.
+# gate-farm, farm: build the farm on the shared runner (1.x first, in the start window; the gate waits for it) in a VM from
+#   the new builder image, with the packages of the locked farm given to poudriere so only what changed is built again.
+# sign-farm: sign the farm repository with the farm key (environment packages-2.0) on a GitHub-hosted runner.
+# publish-farm: upload it once to sets/<set>/packages/<id>/ (v2-mirror-writer, publish-2.0), prune the older farms.
+# propose: join the fragments into lock-proposal.json, run build/build check with it, upload it and open an issue. A person
+#   commits it to the 2.0 branch like any change; this workflow pushes nothing and never starts a build (release-policy.md, R6).
 #
+# ports_only: no new base set; build the farm from freebsd-ports main now (a security fix between two weekly pins).
 # Started by hand (gh workflow run v2-pin.yml --ref main) or weekly by the stub scripts/ci/stubs/v2-pin-main.yml on main
 # (a `schedule` runs only on the default branch). scripts/ci/workflow_lint.py holds this file to exactly this shape.
 on:
@@ -22,11 +30,23 @@ on:
         options: ['2.0']
         default: '2.0'
       propose_only:
-        description: Do not mirror; only report and propose (needs a set that is already mirrored)
+        description: Do not mirror or build; only report and propose the base set (needs a set that is already mirrored)
+        type: boolean
+        default: false
+      ports_only:
+        description: Keep the base set; build the farm from freebsd-ports main now and propose it
+        type: boolean
+        default: false
+      clean:
+        description: Build every port of the farm again, without the locked farm's packages
+        type: boolean
+        default: false
+      ignore_window:
+        description: Start the farm outside 20:00-02:00 UTC and run it past the 06:00 UTC deadline (1.x still goes first)
         type: boolean
         default: false
       seed_image:
-        description: Assemble the builder image from the pinned set, boot it, and upload it once to builder-image/ in our mirror (prints the lock entry)
+        description: Assemble the builder image from the pinned set, boot it, and upload it once to builder-image/ in our mirror
         type: boolean
         default: false
       image_test:
@@ -47,24 +67,47 @@ concurrency:
 
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.image_test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       newer: ${{ steps.plan.outputs.newer }}
       needs_mirror: ${{ steps.plan.outputs.needs_mirror }}
       set: ${{ steps.plan.outputs.set }}
+      ports_commit: ${{ steps.plan.outputs.ports_commit }}
+      farm: ${{ steps.farm.outputs.farm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compare base_weekly with the pin
+      - name: Compare base_weekly and freebsd-ports with the pin
         id: plan
-        run: python3 -B scripts/ci/pin_mirror.py plan --work "${RUNNER_TEMP}/pin"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/ci/pin_mirror.py plan --work "${RUNNER_TEMP}/pin" --output proposal
+      - name: Decide whether the farm is built
+        id: farm
+        env:
+          NEWER: ${{ steps.plan.outputs.newer }}
+          PORTS_ONLY: ${{ inputs.ports_only }}
+          PROPOSE_ONLY: ${{ inputs.propose_only }}
+        run: |
+          set -euo pipefail
+          farm=false
+          if [[ "${PROPOSE_ONLY}" != true && ( "${NEWER}" == true || "${PORTS_ONLY}" == true ) ]]; then
+            farm=true
+          fi
+          echo "farm=${farm}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+          if-no-files-found: error
+          retention-days: 7
 
   mirror:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (needs.check.outputs.needs_mirror == 'true' || inputs.seed_image) && !inputs.propose_only && !inputs.image_test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.check.outputs.needs_mirror == 'true' && !inputs.propose_only && !inputs.ports_only && !inputs.image_test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: publish-${{ inputs.line }}
@@ -76,47 +119,315 @@ jobs:
         with:
           persist-credentials: false
       - name: Mirror the newer set, move current, prune
-        if: needs.check.outputs.needs_mirror == 'true'
         run: python3 -B scripts/ci/pin_mirror.py mirror --work "${RUNNER_TEMP}/pin"
+
+  seed:
+    needs: [check, mirror]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped') && !inputs.propose_only && (needs.check.outputs.newer == 'true' || inputs.seed_image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: publish-${{ inputs.line }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      fragment: ${{ steps.upload.outputs.fragment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+      - name: Build with the proposed base set
+        run: python3 -B scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
       - name: Install the host tools
-        if: inputs.seed_image
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso zstd
           if [[ -e /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
       - name: Assemble the builder image and boot it
-        if: inputs.seed_image
         run: sudo env "PATH=${PATH}" python3 -B build/assemble_builder.py --work "${RUNNER_TEMP}/assemble" --output "${RUNNER_TEMP}/assemble/builder.qcow2" --smoke
       - name: Upload the builder image once
-        if: inputs.seed_image
-        run: python3 -B scripts/ci/pin_mirror.py image --work "${RUNNER_TEMP}/pin" --image "${RUNNER_TEMP}/assemble/builder.qcow2.xz"
+        id: upload
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/pin_mirror.py image --work "${RUNNER_TEMP}/pin" --image "${RUNNER_TEMP}/assemble/builder.qcow2.xz" --output image
+          echo "fragment=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' image/lock-image.json)" >> "${GITHUB_OUTPUT}"
 
-  propose:
-    needs: [check, mirror]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && !inputs.image_test && needs.check.outputs.newer == 'true' && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped')
+  gate-farm:
+    needs: [check, seed]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.outputs.farm == 'true' && (needs.seed.result == 'success' || needs.seed.result == 'skipped')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      # The weekly start comes before the window: wait for it (and for 1.x) here, on a GitHub-hosted runner.
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          for _ in $(seq 1 30); do
+            python3 -B repos/freesense-os-base/scripts/ci/runner.py gate && exit 0
+            sleep 600
+          done
+          python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  farm:
+    needs: [check, seed, gate-farm]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.gate-farm.result == 'success'
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 720
+    # One 2.0 virtual machine on the runner at a time: the builds share this group.
+    concurrency:
+      group: freesense-build
+      cancel-in-progress: false
+    env:
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '41400'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+      - name: Build with the proposed pin
+        env:
+          IMAGE_FRAGMENT: ${{ needs.seed.outputs.fragment }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${IMAGE_FRAGMENT}" ]]; then printf '%s\n' "${IMAGE_FRAGMENT}" > proposal/lock-image.json; fi
+          python3 -B repos/freesense-os-base/scripts/ci/pin_mirror.py apply --work "${PWD}/pin" --proposal proposal
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B repos/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+          } >> "${GITHUB_ENV}"
+      - name: Build the farm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          CLEAN: ${{ inputs.clean }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/farm")
+          if [[ "${CLEAN}" == true ]]; then options+=(--clean); fi
+          python3 -B repos/freesense-os-base/scripts/ci/runner.py watch -- repos/freesense-os-base/build/farm-build build "${options[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: farm-unsigned
+          path: |
+            ${{ env.FREESENSE2_HOME }}/farm/out/farm
+            ${{ env.FREESENSE2_HOME }}/farm/out/farm-record.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs-farm
+          path: |
+            ${{ env.FREESENSE2_HOME }}/farm/out/logs
+            ${{ env.FREESENSE2_HOME }}/farm/vm/live.log
+            ${{ env.FREESENSE2_HOME }}/farm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f repos/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B repos/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          # The farm's downloads, VM and repository are not kept: the next run starts from the published farm.
+          rm -rf repos proposal pin "${HOME}/freesense2/farm"
+
+  # The only job that sees the farm key. GitHub-hosted, so the key never reaches the shared runner; the environment
+  # accepts main only. It runs nothing but checkout, the artifact actions and build/sign-repo (scripts/ci/signing.md).
+  sign-farm:
+    needs: [check, seed, farm]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: packages-${{ inputs.line }}
+    permissions:
+      contents: read
+    outputs:
+      catalogue_sha256: ${{ steps.sign.outputs.catalogue_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Write the proposed pin
-        run: python3 -B scripts/ci/pin_mirror.py propose --work "${RUNNER_TEMP}/pin" --output proposal
+      - name: Install the virtual machine tools and allow KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf xorriso zstd
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: farm-unsigned
+          path: farm-input
+      - name: Sign with the proposed pin's builder image
+        env:
+          IMAGE_FRAGMENT: ${{ needs.seed.outputs.fragment }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${IMAGE_FRAGMENT}" ]]; then printf '%s\n' "${IMAGE_FRAGMENT}" > proposal/lock-image.json; fi
+          python3 -B scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
+          echo "FREESENSE_FARM_KEY=$(python3 -B build/line.py get farm.pub_key_path)" >> "${GITHUB_ENV}"
+          echo "FREESENSE_IMAGE_CACHE=${RUNNER_TEMP}/freesense-images" >> "${GITHUB_ENV}"
+      - name: Sign the farm and verify it with the public key
+        id: sign
+        env:
+          FARM_KEY_B64: ${{ secrets.FREESENSE_2_FARM_SIGNING_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${RUNNER_TEMP}/farm.key"
+          printf '%s' "${FARM_KEY_B64}" | base64 --decode > "${key}"
+          unset FARM_KEY_B64
+          test -s "${key}"
+          build/sign-repo "${PWD}/farm-input/farm" "${key}" "${PWD}/${FREESENSE_FARM_KEY}"
+          shred -u "${key}"
+          echo "catalogue_sha256=$(sha256sum farm-input/farm/packagesite.pkg | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: farm-signed
+          path: farm-input
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  publish-farm:
+    needs: [check, seed, farm, sign-farm]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.sign-farm.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: publish-${{ inputs.line }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      fragment: ${{ steps.publish.outputs.fragment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: farm-signed
+          path: farm-input
+      - name: Upload the farm once, prune the older farms of the set
+        id: publish
+        env:
+          IMAGE_FRAGMENT: ${{ needs.seed.outputs.fragment }}
+          SIGNED: ${{ needs.sign-farm.outputs.catalogue_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${IMAGE_FRAGMENT}" ]]; then printf '%s\n' "${IMAGE_FRAGMENT}" > proposal/lock-image.json; fi
+          python3 -B scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
+          test "$(sha256sum farm-input/farm/packagesite.pkg | cut -d' ' -f1)" = "${SIGNED}"
+          python3 -B scripts/ci/pin_mirror.py farm --work "${RUNNER_TEMP}/pin" --repository farm-input/farm --record farm-input/farm-record.json --output farm-fragment
+          echo "fragment=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' farm-fragment/lock-farm.json)" >> "${GITHUB_OUTPUT}"
+
+  propose:
+    needs: [check, mirror, seed, farm, publish-farm]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && (needs.check.outputs.newer == 'true' || inputs.ports_only) && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped') && (needs.seed.result == 'success' || needs.seed.result == 'skipped') && (needs.publish-farm.result == 'success' || needs.publish-farm.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: '2.0'
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: '2.0'
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: '2.0'
+          path: repos/freesense-packages
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-fragments
+          path: proposal
+      - name: Join the fragments
+        env:
+          IMAGE_FRAGMENT: ${{ needs.seed.outputs.fragment }}
+          FARM_FRAGMENT: ${{ needs.publish-farm.outputs.fragment }}
+          FARM_BUILT: ${{ needs.check.outputs.farm }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${IMAGE_FRAGMENT}" ]]; then printf '%s\n' "${IMAGE_FRAGMENT}" > proposal/lock-image.json; fi
+          if [[ -n "${FARM_FRAGMENT}" ]]; then printf '%s\n' "${FARM_FRAGMENT}" > proposal/lock-farm.json; fi
+          # Without a new farm the ports pin stays: the ports tree and the farm move together.
+          if [[ "${FARM_BUILT}" != true ]]; then rm -f proposal/lock-ports.json; fi
+          python3 -B repos/freesense-os-base/scripts/ci/pin_mirror.py propose --work "${RUNNER_TEMP}/pin" --proposal proposal --output pin-proposal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pin-proposal
-          path: proposal
+          path: pin-proposal
           if-no-files-found: error
           retention-days: 30
+      - name: Check the inputs with the proposed pin
+        id: verdict
+        run: |
+          set -euo pipefail
+          python3 -B repos/freesense-os-base/scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+          if ws/freesense-os-base/build/build --work "${PWD}/work" check; then
+            echo "check=passed" >> "${GITHUB_OUTPUT}"
+          else
+            echo "check=failed" >> "${GITHUB_OUTPUT}"
+          fi
       - name: Open an issue
         env:
           GH_TOKEN: ${{ github.token }}
           NEW_SET: ${{ needs.check.outputs.set }}
+          CHECKED: ${{ steps.verdict.outputs.check }}
         run: |
           set -euo pipefail
-          gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 FreeBSD base pin: set ${NEW_SET} is mirrored" \
-            --body "A newer base set is in the mirror. The proposed lock.json and base-provides.json changes are in the artifact pin-proposal of ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Commit them to the 2.0 branch after checking that the patch series applies (build/build check). No build was started."
+          gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 pin proposal: base set ${NEW_SET}, build/build check ${CHECKED}" \
+            --body "The proposed lock.json and base-provides.json changes are in the artifact pin-proposal of ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. build/build check with them: ${CHECKED}. Commit them to main through a pull request. No build was started."
 
   image_test:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.image_test

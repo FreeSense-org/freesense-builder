@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""The package farm (build/farm.py): build/farm-build list [--write] | build/farm-build build --work DIR [--clean]
+
+list   derive the ports a build asks for from the workspace and compare them with lines/<line>/farm.json (--write updates it,
+       keeping the options and reasons). Names come from the locked repository's catalogue, then FreeBSD's `latest` for a
+       package the farm does not have yet.
+build  build every port of farm.json with poudriere in a throwaway VM from the pinned builder image: the jail is the
+       pinned FreeBSD base set, the ports tree is lock.json ports_source. The packages of the locked farm are given to
+       poudriere first, so only what changed is built again (--clean builds everything). The unsigned repository and its
+       logs land in <work>/out/farm; build/sign-repo signs it with the farm key and scripts/ci/pin_mirror.py publishes it.
+       Needs Linux with KVM and QEMU, like build/build.
+"""
+# Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+sys.dont_write_bytecode = True
+BUILD = Path(__file__).resolve().parent
+sys.path.insert(0, str(BUILD))
+import farm  # noqa: E402
+import packages  # noqa: E402
+import pinset  # noqa: E402
+import source  # noqa: E402
+import stages  # noqa: E402
+import vm  # noqa: E402
+
+WORKSPACE = BUILD.parent.parent
+UPSTREAM = "https://pkg.freebsd.org/{abi}/latest"
+JAIL_LEFT_OUT = ("FreeBSD-kernel-",)
+WORK_GIB = 160
+NEEDED_GIB = 30
+
+
+def catalogue_of(archive: Path) -> dict:
+    text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
+    return packages.read_catalogue(text.decode("utf-8"))
+
+
+def download(url: str, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(url, headers={"User-Agent": stages.LINE.user_agent})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        destination.write_bytes(response.read())
+    return destination
+
+
+def locked_catalogue(lock: dict, work: Path) -> Path:
+    """The catalogue lock.json packages names; a farm's must have its pinned checksum."""
+    entry = lock["packages"]
+    archive = work / "catalogue/locked-packagesite.pkg"
+    if entry.get("catalogue_sha256"):
+        return source.fetch_file(archive, [f"{entry['repository']}/packagesite.pkg"], entry["catalogue_sha256"], None)
+    return download(f"{entry['repository']}/packagesite.pkg", archive)
+
+
+def listing(work: Path, write: bool) -> int:
+    lock = stages.LINE.lock()
+    module = stages.optional_module()
+    base = json.loads(stages.LINE.base_provides.read_text(encoding="utf-8"))
+    ours, wanted = farm.asked(WORKSPACE, lock, module.published(WORKSPACE), module.requirements)
+    catalogues = [catalogue_of(locked_catalogue(lock, work))]
+    abi = lock["targets"][lock["target"]]["abi"]
+    upstream = UPSTREAM.format(abi=abi)
+    if lock["packages"]["repository"] != upstream:
+        catalogues.append(catalogue_of(download(f"{upstream}/packagesite.pkg", work / "catalogue/upstream-packagesite.pkg")))
+    derived, unknown = farm.derive(ours, wanted, catalogues, base)
+    current = farm.load() if farm.FARM.is_file() else {"origins": {}}
+    problems = unknown + (farm.stale(current, derived) if current["origins"] else ["farm.json does not exist yet"])
+    if write:
+        new = farm.updated({"comment": "The ports the farm builds (build/farm.py). Origins and packages are written by "
+                                       "build/farm-build list --write; set, unset and why are kept by hand.", **current}, derived)
+        farm.FARM.write_text(json.dumps(new, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"farm.json: {len(derived)} ports")
+        return 1 if unknown else 0
+    for problem in problems:
+        print(problem)
+    print(f"{len(derived)} ports asked for, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+def jail_packages(lock: dict, work: Path) -> list[Path]:
+    """Every appliance package of the pinned base set but the kernels: the world the ports are built on."""
+    base = lock["freebsd_base"]
+    catalogue = source.fetch_file(work / "base/packagesite.pkg", pinset.urls(base, "packagesite.pkg"), base["catalogue_sha256"], None)
+    files = []
+    for entry in pinset.appliance(pinset.read(catalogue, base)):
+        if entry["name"].startswith(JAIL_LEFT_OUT):
+            continue
+        path = pinset.package_path(entry)
+        files.append(source.fetch_file(work / "base" / path.rsplit("/", 1)[-1], pinset.urls(base, path), entry["sum"], None))
+    return files
+
+
+def previous_packages(lock: dict, work: Path) -> list[Path]:
+    """The packages of the locked farm, each checked against its catalogue; none before the first farm."""
+    entry = lock["packages"]
+    if not entry.get("catalogue_sha256"):
+        return []
+    files = []
+    for name, row in sorted(catalogue_of(locked_catalogue(lock, work)).items()):
+        path = row["repopath"].removeprefix("./")
+        files.append(source.fetch_file(work / "previous" / path.rsplit("/", 1)[-1], [f"{entry['repository']}/{path}"], row["sum"], None))
+    return files
+
+
+def guest_body(lock: dict, jobs: int) -> str:
+    ports = lock["ports_source"]
+    return "\n".join([
+        "kldload -n virtio_console 2>/dev/null || :",
+        f"sleep 1; [ ! -c /dev/vtcon/{vm.LIVE_PORT} ] || export FREESENSE_LIVE_LOG=/dev/vtcon/{vm.LIVE_PORT}",
+        "rm -rf /work/in /work/out && mkdir -p /work/in /work/out",
+        "tar -xf \"$(disk fsin)\" -C /work/in",
+        "status=0",
+        f"sh /work/in/farm.sh /work/in {shlex.quote(ports['url'])} {shlex.quote(ports['commit'])} {jobs} /work/out || status=$?",
+        "tar -cf \"$(disk fsout)\" -C /work/out .",
+        "return $status",
+    ])
+
+
+def collect(outgoing: Path, target: Path) -> None:
+    with outgoing.open("rb") as stream:
+        if stream.read(512)[257:262] != b"ustar":
+            raise ValueError("the farm VM returned nothing")
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    subprocess.run(["tar", "-xf", str(outgoing), "-C", str(target), "--no-same-owner"], check=True)
+
+
+def verify(repository: Path, ports: dict, lock: dict) -> dict:
+    """Every port of farm.json was built, with its options, and nothing for a newer FreeBSD than the pin."""
+    if not (repository / "packagesite.pkg").is_file():
+        raise ValueError("the farm VM wrote no repository")
+    catalogue = catalogue_of(repository / "packagesite.pkg")
+    built = {row["origin"] + (f"@{row['annotations']['flavor']}" if row.get("annotations", {}).get("flavor") else "")
+             for row in catalogue.values()}
+    problems = [f"{origin} was not built" for origin in ports["origins"] if origin not in built and origin.split("@")[0] not in built]
+    problems += farm.option_problems(ports, catalogue)
+    problems += farm.osversion_problems(catalogue, lock["freebsd_source"]["osversion"])
+    if problems:
+        raise ValueError("\n".join(problems))
+    return catalogue
+
+
+def build(work: Path, clean: bool) -> None:
+    lock = stages.LINE.lock()
+    ports = farm.load()
+    work.mkdir(parents=True, exist_ok=True)
+    vm.preflight(work, NEEDED_GIB)
+    given = work / "given"
+    shutil.rmtree(given, ignore_errors=True)
+    (given / "base").mkdir(parents=True)
+    (given / "previous").mkdir()
+    for path in jail_packages(lock, work / "download"):
+        os.link(path, given / "base" / path.name)
+    reused = [] if clean else previous_packages(lock, work / "download")
+    for path in reused:
+        os.link(path, given / "previous" / path.name)
+    shutil.copyfile(BUILD / "guest/farm.sh", given / "farm.sh")
+    (given / "make.conf").write_text(farm.make_conf(ports, lock), encoding="utf-8", newline="\n")
+    (given / "list").write_text(farm.bulk_list(ports), encoding="utf-8", newline="\n")
+    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of the locked farm given to poudriere", flush=True)
+    image = vm.image(lock, work / "images")
+    host = [*lock["build_host"]["packages"], *farm.FARM_HOST]
+    with vm.Scratch(work / "vm") as directory:
+        incoming = vm.archive(directory / "in.raw", given, sorted(path.name for path in given.iterdir()))
+        outgoing = vm.sparse(directory / "out.raw", 40)
+        cpus, _ = vm.size()
+        body = guest_body(lock, cpus)
+        try:
+            vm.boot(directory, image, {"fsin": (incoming, True), "fsout": (outgoing, False)},
+                    lambda nonce: vm.guest_script(nonce, packages.repository_conf(lock["packages"]), host, True, body,
+                                                  packages.farm_key(lock)),
+                    WORK_GIB, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 11 * 3600), live=work / vm.LIVE)
+        finally:
+            if outgoing.is_file() and outgoing.stat().st_size:
+                try:
+                    collect(outgoing, work / "out")
+                except (ValueError, subprocess.CalledProcessError) as error:
+                    print(f"  farm: {error}", flush=True)
+    catalogue = verify(work / "out/farm", ports, lock)
+    built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (work / "out/farm-record.json").write_text(json.dumps(farm.record(ports, lock, catalogue, built_at), indent=1) + "\n",
+                                               encoding="utf-8", newline="\n")
+    print(f"  farm: {len(catalogue)} packages in {work / 'out/farm'}, unsigned", flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    listed = commands.add_parser("list")
+    listed.add_argument("--write", action="store_true")
+    listed.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR") or "/tmp") / "freesense-farm-list")
+    built = commands.add_parser("build")
+    built.add_argument("--work", type=Path, required=True)
+    built.add_argument("--clean", action="store_true", help="build every port again, without the locked farm's packages")
+    args = parser.parse_args()
+    try:
+        if args.command == "list":
+            sys.exit(listing(args.work.resolve(), args.write))
+        build(args.work.resolve(), args.clean)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"FAIL: {error}")
+
+
+if __name__ == "__main__":
+    main()

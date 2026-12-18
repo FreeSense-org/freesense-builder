@@ -5,8 +5,9 @@ the same way. 1.x lines are not built here: Stable 1.1 and Development 1.2 stay 
 differs between lines lives in `lines/<line>/`, not in the code or the workflows.
 
     lines/2.0/line.json            names, buckets, hosts, keys, layers, channels (this file is the schema reference)
-    lines/2.0/lock.json            the pins: FreeBSD source and base set, builder image, ports, custom ports
+    lines/2.0/lock.json            the pins: FreeBSD source and base set, builder image, ports, the package farm
     lines/2.0/base-provides.json   what the pinned base packages provide (written by build/record_base.py)
+    lines/2.0/farm.json            the ports the package farm builds, with forced options (build/farm.py)
 
 `build/line.py` loads and validates these files. A tool picks its line with `--line NAME` (taken out of `sys.argv` by the
 first call of `line.active()`), else the environment `FREESENSE_LINE`, else `2.0`. `active()` writes the choice back to

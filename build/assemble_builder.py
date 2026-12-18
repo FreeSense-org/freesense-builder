@@ -221,13 +221,13 @@ def build_tree(lock: dict, work: Path, root: Path) -> list[str]:
 def smoke(lock: dict, image: Path, work: Path) -> None:
     """Boot the image the way the build boots its host and run what the build needs from it."""
     import vm
-    repository = (f'Locked: {{ url: "{lock["packages"]["repository"]}", signature_type: "fingerprints", '
-                  'fingerprints: "/usr/share/keys/pkg", enabled: yes }')
+    import packages
+    repository = packages.repository_conf(lock["packages"])
     body = "\n".join(["echo FSASM-uname $(uname -srm)", "pkg --version", "python3 --version", "git --version",
                       "cc --version | head -1", "qemu-img --version | head -1", f"echo {MARKER}"])
     directory = work / "smoke"
     directory.mkdir(parents=True, exist_ok=True)
-    vm.boot(directory, image, {}, lambda nonce: vm.guest_script(nonce, repository, [*lock["build_host"]["packages"], *lock["build_host"].get("cloud_packages", [])], False, body),
+    vm.boot(directory, image, {}, lambda nonce: vm.guest_script(nonce, repository, [*lock["build_host"]["packages"], *lock["build_host"].get("cloud_packages", [])], False, body, packages.farm_key(lock)),
             0, 1200)
     print(f"{MARKER}: the assembled image booted, installed the build host packages and ran them", flush=True)
 

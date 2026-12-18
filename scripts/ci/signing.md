@@ -72,9 +72,11 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
 | root | OpenSSL Ed25519 | `private/freesense-2.0-trust-2026-12-03/root.key`, to be moved offline (two copies) | `trust/root.json` only |
 | signing | pkg(8) eddsa file | secret `FREESENSE_2_PKG_SIGNING_KEY_B64` of `signing-2.0` | repositories, release manifests, channel `test` |
 | promote | OpenSSL Ed25519 | `promote.key`, held by the owner, never in GitHub | channel `devel` (later `stable`) |
+| farm | pkg(8) eddsa file | secret `FREESENSE_2_FARM_SIGNING_KEY_B64` of `packages-2.0` | the package farm only (build inputs, `build/PIN.md`) |
 
 Public keys in the repository: `keys/freesense-2.0-root.pub` and `keys/freesense-2.0-promote.pub` (PEM),
-`keys/freesense-2.0-pkg.pub` (pkg format, the signing key). `trust/root.json` + `.sig` is the key set (key ids, roles,
+`keys/freesense-2.0-pkg.pub` (pkg format, the signing key), `keys/freesense-2.0-farm.pub` (pkg format, the farm key; a
+build VM verifies the farm's catalogue with it, and `lock.json` `packages.key_sha256` pins it). `trust/root.json` + `.sig` is the key set (key ids, roles,
 revoked list, expiry, version, channel roles); images carry the root public key. `scripts/ci/trust.py` holds the
 verifiers (openssl for Ed25519; the CI key file keeps only the expanded secret, so it signs with a short RFC 8032
 implementation that `openssl` verifies in the tests).

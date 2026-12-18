@@ -54,6 +54,7 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import farm
 import layers
 import packages
 import source
@@ -115,7 +116,9 @@ class Context:
         """Build dependencies of our own ports come from the lock's repository only, never from a base repository."""
         directory = self.work / "tmp/pkg-repos"
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "Locked.conf").write_text(packages.repository_conf(self.lock["packages"]["repository"]), encoding="utf-8",
+        key = directory / "farm.pub"
+        key.write_text(packages.farm_key(self.lock), encoding="ascii", newline="")
+        (directory / "Locked.conf").write_text(packages.repository_conf(self.lock["packages"], str(key)), encoding="utf-8",
                                                newline="\n")
         return {"REPOS_DIR": str(directory), "IGNORE_OSVERSION": "yes", "ASSUME_ALWAYS_YES": "yes"}
 
@@ -125,9 +128,13 @@ class Context:
         return path.read_text(encoding="utf-8").split() if path.is_file() else []
 
     def catalogue(self) -> Path:
-        """The package list of the repository as it is now (or the cached one)."""
+        """The package list of the locked repository. A farm's is pinned by its checksum; FreeBSD's (only before the first
+        farm) is taken as it is now, or the cached one."""
         directory = self.cache / "catalogue"
         archive = directory / "packagesite.pkg"
+        pinned = self.lock["packages"].get("catalogue_sha256")
+        if pinned and archive.is_file() and source.sha256(archive) != pinned:
+            archive.unlink()
         if self.refresh or not archive.is_file():
             directory.mkdir(parents=True, exist_ok=True)
             mirrored = self.mirror and self.mirror / "packagesite.pkg"
@@ -138,6 +145,9 @@ class Context:
                 with urllib.request.urlopen(url, timeout=60) as response:
                     archive.write_bytes(response.read())
             self.refresh = False
+        if pinned and source.sha256(archive) != pinned:
+            archive.unlink()
+            raise ValueError("the catalogue of the locked repository is not the one lock.json packages.catalogue_sha256 names")
         return archive
 
 
@@ -182,9 +192,8 @@ def stage_inputs(context: Context, stage: str) -> dict:
         values = {"source": stages.record(context, "source"), "image": lock["builder_image"]["sha256"],
                   "pkgbase": lock["freebsd_base"], "packages": stages.record(context, "check")["base_packages"]}
     elif stage == "deps":
-        files = [BUILD / "guest/ports.sh"]
-        values = {"packages": stages.record(context, "check")["packages"], "ports": lock["ports_source"],
-                  "custom": lock["custom_ports"]}
+        files = []
+        values = {"packages": stages.record(context, "check")["packages"]}
     elif stage == "freesense":
         files = tree_files(context.workspace)
         # Not the deps record: a new version of a dependency is a Base layer change (layers.freesense_inputs).
@@ -209,7 +218,7 @@ def stage_inputs(context: Context, stage: str) -> dict:
         module = stages.optional_module()
         chosen = module.selected(context, context.workspace, module.published(context.workspace))
         values = {"lock": {name: lock[name] for name in ("freebsd_source", "builder_image", "packages", "ports_source",
-                                                           "custom_ports", "php")},
+                                                           "php")},
                   "packages": packages.manifest(chosen["register"]), "extra": packages.manifest(chosen["extra"])}
     elif stage == "cloud":
         files = [BUILD / "guest/cloud.sh", installer]
@@ -267,8 +276,6 @@ def check(context: Context) -> None:
     def ports_tree():
         entry = lock["ports_source"]
         source.fetch_commit(context.ports, entry["url"], entry["commit"], context.mirror)
-        for origin in lock["custom_ports"]:
-            source.git(context.ports, "cat-file", "-e", f"{entry['commit']}:{origin}/Makefile")
 
     attempt("pinned ports tree", ports_tree)
     attempt("nasm", lambda: nasm_tarball(context))
@@ -298,10 +305,16 @@ def check(context: Context) -> None:
         # Our own ports are built by the freesense stage; each needs a layer (layers.json).
         if unlayered := layers.port_problems(list(ours), layers.load()):
             raise ValueError("\n".join(unlayered))
-        ours, wanted = packages.with_custom_ports(ours, wanted, lock["custom_ports"])
         wanted = packages.with_optional_support(wanted, official["optional_support"])
         ours[official["kernel_package"]] = "stage base"
-        result = packages.resolve(ours, wanted, packages.read_catalogue(text.decode("utf-8")), lock, base)
+        catalogue = packages.read_catalogue(text.decode("utf-8"))
+        result = packages.resolve(ours, wanted, catalogue, lock, base)
+        # The farm builds exactly the ports a build asks for, with the options farm.json sets.
+        module = stages.optional_module()
+        asked_ours, asked = farm.asked(context.workspace, lock, module.published(context.workspace), module.requirements)
+        derived, unknown = farm.derive(asked_ours, asked, [catalogue], base)
+        ports = farm.load()
+        result["errors"] += unknown + farm.stale(ports, derived) + farm.option_problems(ports, catalogue)
         context.out.mkdir(parents=True, exist_ok=True)
         record = {"repository": lock["packages"]["repository"], "catalogue_sha256": source.sha256(archive),
                   "built_by_us": result["built"], "base": result["base"], "base_packages": result["base_packages"],
