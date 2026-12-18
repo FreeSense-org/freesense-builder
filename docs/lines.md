@@ -1,7 +1,8 @@
 # Release lines
 
-A line is one product version the builder builds and publishes (today `2.0`; `1.2` follows). Everything that differs
-between lines lives in `lines/<line>/`, not in the code or the workflows.
+A line is one product version the builder builds and publishes: today `2.0`; later lines such as 2.1 or 3.0 are added
+the same way. 1.x lines are not built here: Stable 1.1 and Development 1.2 stay on `freesense-os-base`. Everything that
+differs between lines lives in `lines/<line>/`, not in the code or the workflows.
 
     lines/2.0/line.json            names, buckets, hosts, keys, layers, channels (this file is the schema reference)
     lines/2.0/lock.json            the pins: FreeBSD source and base set, builder image, ports, custom ports

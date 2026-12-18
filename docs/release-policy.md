@@ -4,7 +4,7 @@ Canonical rule set for versions, branches, tags and publication of releases
 built by `freesense-builder`. Workflows, CI checks, `AGENTS.md` and agent
 tooling cite these rule numbers. When this file and the code disagree, fix one
 of them in the same pull request. The same rules apply to every line
-(1.2, 2.0, later lines); line specifics live in the line configuration.
+(2.0 and later lines; 1.x stays on `freesense-os-base`); line specifics live in the line configuration.
 
 ## Lines
 

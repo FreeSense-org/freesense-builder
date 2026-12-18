@@ -1,6 +1,6 @@
 # freesense-builder
 
-Build plane for FreeSense 1.2 and 2.0: the build driver, FreeBSD pin
+Build plane for FreeSense 2.0 and later lines: the build driver, FreeBSD pin
 handling, layered package repositories, signing and publication scripts, kernel
 patches, test suite and the `v2-*` GitHub Actions workflows.
 
