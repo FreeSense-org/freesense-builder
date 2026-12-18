@@ -1,8 +1,8 @@
 {
  "comment": "Written by record_base.py from the pinned base package set (lock.json freebsd_base).",
- "freebsd_commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
- "base_catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
- "set": "20261129114322",
+ "freebsd_commit": "fc71b89d21ee2ef577faf1854315ed46e490c81a",
+ "base_catalogue_sha256": "d5361ffbcbb6c089d151665ad8ec82bfeec2f9caf04e61971223bd19a45fc6cc",
+ "set": "20261213060314",
  "packages": {
   "FreeBSD-acct": {
    "deps": [],
@@ -2627,6 +2627,7 @@
     "libcasper.so.1",
     "libcrypt.so.5",
     "libcrypto.so.35",
+    "libctf.so.2",
     "libcxxrt.so.1",
     "libedit.so.8",
     "libelf.so.2",
@@ -2707,6 +2708,7 @@
     "libc++.so.1",
     "libc.so.7",
     "libcrypto.so.35",
+    "libctf.so.2",
     "libcxxrt.so.1",
     "libelf.so.2",
     "libgcc_s.so.1",

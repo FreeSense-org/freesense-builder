@@ -8,15 +8,15 @@
 	},
 	"freebsd_source": {
 		"url": "https://github.com/freebsd/freebsd-src.git",
-		"commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
-		"osversion": 1600032
+		"commit": "fc71b89d21ee2ef577faf1854315ed46e490c81a",
+		"osversion": 1600033
 	},
 	"freebsd_base": {
 		"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/base_weekly",
 		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64",
-		"set": "20261129114322",
-		"version": "16.snap20261129114322",
-		"catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
+		"set": "20261213060314",
+		"version": "16.snap20261213060314",
+		"catalogue_sha256": "d5361ffbcbb6c089d151665ad8ec82bfeec2f9caf04e61971223bd19a45fc6cc",
 		"key_sha256": "b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438",
 		"kernel_config": "FREESENSE",
 		"kernel_package": "FreeBSD-kernel-freesense",
