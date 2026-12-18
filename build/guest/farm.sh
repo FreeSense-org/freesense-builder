@@ -27,7 +27,7 @@ send_built() {
 		fi
 		sum=$(sha256 -q "$file")
 		size=$(stat -f %z "$file")
-		if { printf 'FSSTAGE1 %s %s %s\n' "$sum" "$size" "$name.pkg" && cat "$file"; } >> "$stage"; then
+		if { printf 'FSSTAGE1 %s %s %s\n' "$sum" "$size" "$name.pkg" && cat "$file"; } >&3; then
 			echo "$name" >> /work/stage.sent
 		fi
 	done
@@ -120,6 +120,12 @@ say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l 
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
 
 [ -n "$stage" ] && [ -c "$stage" ] || stage=
+# The port is a tty (/dev/ttyV*): raw, or it turns every \n of a package into \r\n. Kept open on fd 3 for the whole
+# run, so the setting holds (a tty may reset it when the last descriptor closes).
+if [ -n "$stage" ]; then
+	exec 3<>"$stage"
+	stty raw -echo -opost <&3 || stage=
+fi
 rm -f /work/watch.stop
 : > /work/stage.sent
 : > /work/errors.shown
@@ -131,6 +137,7 @@ poudriere bulk -j farm -p farm -f "$in/list" || status=$?
 touch /work/watch.stop
 wait "$watching" || :
 [ -z "$stage" ] || say "$(wc -l < /work/stage.sent | tr -d ' ') packages staged"
+[ -z "$stage" ] || exec 3>&-
 if [ -d "$logs/logs/errors" ]; then
 	cp "$logs"/logs/errors/*.log "$out/logs/" 2>/dev/null || :
 fi

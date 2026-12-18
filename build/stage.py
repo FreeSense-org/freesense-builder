@@ -230,6 +230,8 @@ class Receiver:
                     if b"\n" in head or len(head) == HEADER_MAX:
                         self.position += 1
                         self.dropped += 1
+                        if self.dropped in (1, 10, 100):
+                            self.say(f"  stage: {self.dropped} damaged frame(s) from the VM; those packages are not staged")
                         continue
                     return
                 digest, length, name = match[1].decode(), int(match[2]), match[3].decode()
