@@ -103,7 +103,9 @@ it was a package). The farm is built with poudriere on exactly the pinned base, 
   ports_only=true`, commit the proposal. Until then `build/build check` names the package that is missing.
 
 The first farm run takes hours (rust, go, qemu, php...): start it with `ignore_window=true`. Later runs build only what
-changed. Before the first farm the lock names FreeBSD's `latest` catalogue (no `key_sha256`), and check fails on the
+changed. The packages a run built are also kept on the runner (`$HOME/freesense2/farm-keep/<set>/`), even when the
+run failed: the next run on the same base set gives them to poudriere and continues where the last one stopped (poudriere
+still rebuilds a package whose version, options or dependencies changed). `clean=true` drops them; the disk quota may too. Before the first farm the lock names FreeBSD's `latest` catalogue (no `key_sha256`), and check fails on the
 forced options: nothing is built from it.
 
 ## The builder image

@@ -187,6 +187,31 @@ class ResolveTests(unittest.TestCase):
         self.assertIn("php86", result["catalogue"])
 
 
+class FarmKeepTests(unittest.TestCase):
+    def setUp(self):
+        loader = SourceFileLoader("freesense_farm_build", str(BUILD / "farm-build"))
+        self.tool = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(self.tool)
+
+    def test_a_run_continues_from_the_packages_kept_for_its_base_set(self):
+        lock = {"freebsd_base": {"set": "20261213060314"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            keep, built = Path(tmp) / "keep", Path(tmp) / "out/All"
+            self.assertEqual([], self.tool.kept_packages(keep, lock))
+            self.assertEqual(0, self.tool.refresh_keep(keep, lock, built))
+            (keep / "20261129000000").mkdir(parents=True)
+            (keep / "20261129000000/old-1.pkg").write_bytes(b"old")
+            built.mkdir(parents=True)
+            (built / "php86-8.6.1.pkg").write_bytes(b"php")
+            (built / "libiconv-1.18,1.pkg").write_bytes(b"iconv")
+            self.assertEqual(2, self.tool.refresh_keep(keep, lock, built))
+            self.assertEqual(["libiconv-1.18,1.pkg", "php86-8.6.1.pkg"], [p.name for p in self.tool.kept_packages(keep, lock)])
+            self.assertEqual(["20261213060314"], [p.name for p in keep.iterdir()])
+            # A run that returned nothing leaves the kept packages alone.
+            self.assertEqual(0, self.tool.refresh_keep(keep, lock, Path(tmp) / "missing"))
+            self.assertEqual(2, len(self.tool.kept_packages(keep, lock)))
+
+
 class FarmTests(unittest.TestCase):
     """The package farm (build/farm.py): what it builds, with which options, and how a build trusts it."""
 

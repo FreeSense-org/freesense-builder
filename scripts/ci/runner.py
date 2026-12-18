@@ -257,9 +257,10 @@ def hold_quota(home: Path, quota: int = QUOTA_GIB * GIB, disk_limit: int = DISK_
         drop(old)
     if size(home / "disk") > disk_limit:
         drop(home / "disk/work.qcow2")
-    # Oldest first: unpacked and old builder images, source and distfile caches, the kept work disk, then results.
+    # Oldest first: unpacked and old builder images, the farm's kept packages, source and distfile caches, the kept work
+    # disk, then results.
     images = sorted((home / "work/cache/images").glob("*.qcow2"))
-    candidates = [*images, home / "work/cache/freebsd-src.git", home / "work/cache/freebsd-ports.git",
+    candidates = [*images, home / "farm-keep", home / "work/cache/freebsd-src.git", home / "work/cache/freebsd-ports.git",
                   home / "work/cache/distfiles", home / "disk/work.qcow2", home / "work/cache",
                   *sorted((home / "results").glob("*"), key=lambda p: p.stat().st_mtime)[:-1]]
     for candidate in candidates:

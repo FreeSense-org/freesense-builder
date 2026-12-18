@@ -112,6 +112,27 @@ def previous_packages(lock: dict, work: Path) -> list[Path]:
     return files
 
 
+def kept_packages(keep: Path, lock: dict) -> list[Path]:
+    """Packages an earlier run built on this base set (kept on the runner, also when it failed)."""
+    return sorted((keep / lock["freebsd_base"]["set"]).glob("*.pkg"))
+
+
+def refresh_keep(keep: Path, lock: dict, built: Path) -> int:
+    """Keep the packages of this run for the next one; only the current base set is kept."""
+    target = keep / lock["freebsd_base"]["set"]
+    files = sorted(built.glob("*.pkg")) if built.is_dir() else []
+    if not files:
+        return 0
+    for other in keep.glob("*"):
+        if other != target:
+            shutil.rmtree(other, ignore_errors=True) if other.is_dir() else other.unlink()
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    for path in files:
+        shutil.copyfile(path, target / path.name)
+    return len(files)
+
+
 def guest_body(lock: dict, jobs: int) -> str:
     ports = lock["ports_source"]
     return "\n".join([
@@ -150,7 +171,7 @@ def verify(repository: Path, ports: dict, lock: dict) -> dict:
     return catalogue
 
 
-def build(work: Path, clean: bool) -> None:
+def build(work: Path, clean: bool, keep: Path | None = None) -> None:
     lock = stages.LINE.lock()
     ports = farm.load()
     work.mkdir(parents=True, exist_ok=True)
@@ -161,13 +182,19 @@ def build(work: Path, clean: bool) -> None:
     (given / "previous").mkdir()
     for path in jail_packages(lock, work / "download"):
         os.link(path, given / "base" / path.name)
+    if clean and keep:
+        shutil.rmtree(keep, ignore_errors=True)
     reused = [] if clean else previous_packages(lock, work / "download")
     for path in reused:
         os.link(path, given / "previous" / path.name)
+    kept = [] if clean or not keep else [path for path in kept_packages(keep, lock) if not (given / "previous" / path.name).exists()]
+    for path in kept:
+        shutil.copyfile(path, given / "previous" / path.name)
     shutil.copyfile(BUILD / "guest/farm.sh", given / "farm.sh")
     (given / "make.conf").write_text(farm.make_conf(ports, lock), encoding="utf-8", newline="\n")
     (given / "list").write_text(farm.bulk_list(ports), encoding="utf-8", newline="\n")
-    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of the locked farm given to poudriere", flush=True)
+    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of the locked farm and {len(kept)} of earlier runs"
+          " given to poudriere", flush=True)
     image = vm.image(lock, work / "images")
     host = [*lock["build_host"]["packages"], *farm.FARM_HOST]
     with vm.Scratch(work / "vm") as directory:
@@ -186,6 +213,10 @@ def build(work: Path, clean: bool) -> None:
                     collect(outgoing, work / "out")
                 except (ValueError, subprocess.CalledProcessError) as error:
                     print(f"  farm: {error}", flush=True)
+                if keep:
+                    count = refresh_keep(keep, lock, work / "out/farm/All")
+                    if count:
+                        print(f"  farm: {count} packages kept in {keep} for the next run", flush=True)
     catalogue = verify(work / "out/farm", ports, lock)
     built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     (work / "out/farm-record.json").write_text(json.dumps(farm.record(ports, lock, catalogue, built_at), indent=1) + "\n",
@@ -202,11 +233,12 @@ def main() -> None:
     built = commands.add_parser("build")
     built.add_argument("--work", type=Path, required=True)
     built.add_argument("--clean", action="store_true", help="build every port again, without the locked farm's packages")
+    built.add_argument("--keep", type=Path, help="keep the packages of this run here (also after a failure) and start from them")
     args = parser.parse_args()
     try:
         if args.command == "list":
             sys.exit(listing(args.work.resolve(), args.write))
-        build(args.work.resolve(), args.clean)
+        build(args.work.resolve(), args.clean, args.keep.resolve() if args.keep else None)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")
 

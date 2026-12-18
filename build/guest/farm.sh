@@ -72,8 +72,8 @@ poudriere ports -c -p farm -m null -M "$farm/ports"
 rm -rf "$packages"
 mkdir -p "$packages/All"
 given=$(find "$in/previous" -name '*.pkg' | wc -l | tr -d ' ')
-[ "$given" = 0 ] || cp "$in"/previous/*.pkg "$packages/All/"
-say "$given packages of the locked farm given to poudriere; $(wc -l < "$in/list" | tr -d ' ') ports, $builders builders"
+[ "$given" = 0 ] || find "$in/previous" -name '*.pkg' -exec cp {} "$packages/All/" +
+say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l < "$in/list" | tr -d ' ') ports, $builders builders"
 # Packages that nothing on the list needs any more go first; poudriere decides what to build again.
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
 
@@ -86,10 +86,11 @@ fi
 for kind in failed skipped ignored; do
 	[ ! -s "$logs/.poudriere.ports.$kind" ] || { echo "build/farm: $kind:"; cat "$logs/.poudriere.ports.$kind"; }
 done
+# Also after a failure: the driver keeps what was built, and the next run starts from there.
+mkdir -p "$out/farm"
+cp -RL "$packages"/. "$out/farm/"
+say "$(find "$out/farm/All" -name '*.pkg' | wc -l | tr -d ' ') packages"
 if [ "$status" != 0 ]; then
 	say "poudriere bulk failed ($status); the logs of the failed ports are in logs/"
 	exit "$status"
 fi
-mkdir -p "$out/farm"
-cp -RL "$packages"/. "$out/farm/"
-say "$(find "$out/farm/All" -name '*.pkg' | wc -l | tr -d ' ') packages"
