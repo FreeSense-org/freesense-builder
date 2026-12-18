@@ -50,6 +50,11 @@ ATTEMPTS = 5
 BLOCK = 1 << 20
 
 
+def say_now(text: str) -> None:
+    """Print at once: the job log is a pipe, and the runner's viewer follows it live."""
+    print(text, flush=True)
+
+
 def enabled(environment=os.environ) -> bool:
     """Only in the farm job (FREESENSE_FARM_STAGE=true, with the job's OIDC identity); a local run stages nothing."""
     return (environment.get("FREESENSE_FARM_STAGE") == "true" and bool(environment.get("ACTIONS_ID_TOKEN_REQUEST_URL"))
@@ -198,7 +203,7 @@ class Receiver:
     A frame that does not match is dropped and reading continues at the next frame; the VM is never trusted to frame
     correctly, and a dropped package is only built again by the next run."""
 
-    def __init__(self, stream: Path, target: Path, deliver, say=print):
+    def __init__(self, stream: Path, target: Path, deliver, say=say_now):
         self.stream, self.target, self.deliver, self.say = stream, target, deliver, say
         self.position, self.received, self.dropped = 0, 0, 0
         target.mkdir(parents=True, exist_ok=True)
@@ -257,7 +262,7 @@ class Receiver:
 class Uploader:
     """Uploads the received packages in the background; a failed upload never fails the farm."""
 
-    def __init__(self, store: Store, set_id: str, say=print, workers: int = 2):
+    def __init__(self, store: Store, set_id: str, say=say_now, workers: int = 2):
         self.store, self.set_id, self.say = store, set_id, say
         self.queue: queue.Queue = queue.Queue()
         self.uploaded, self.present, self.failed = 0, 0, 0
@@ -273,12 +278,15 @@ class Uploader:
         while (item := self.queue.get()) is not None:
             path, digest = item
             try:
+                size = path.stat().st_size
                 put = self.store.put(key(self.set_id, digest, path.name), path, digest)
                 with self.lock:
                     if put:
                         self.uploaded += 1
                     else:
                         self.present += 1
+                # One line per package for the runner's viewer (fsrunner-log packages).
+                self.say(f"  stage: {'uploaded' if put else 'already staged'} {path.name} ({size // 1024} KiB, sha256 {digest[:12]})")
                 path.unlink(missing_ok=True)
             except (OSError, ValueError, urllib.error.HTTPError) as error:
                 with self.lock:
@@ -297,7 +305,7 @@ class Uploader:
 class Stager:
     """A Receiver polling in the background and an Uploader, for the time the farm VM runs."""
 
-    def __init__(self, store: Store, set_id: str, work: Path, say=print, interval: float = 5):
+    def __init__(self, store: Store, set_id: str, work: Path, say=say_now, interval: float = 5):
         self.stream = work / "stage.stream"
         self.stream.unlink(missing_ok=True)
         self.uploader = Uploader(store, set_id, say)
@@ -340,7 +348,7 @@ def newest(objects: list[dict], set_id: str) -> dict[str, tuple[str, str]]:
     return {name: (digest, object_key) for name, (_, digest, object_key) in chosen.items()}
 
 
-def restore(store: Store, lock: dict, target: Path, have: dict[str, str], fetch_file, say=print) -> list[Path]:
+def restore(store: Store, lock: dict, target: Path, have: dict[str, str], fetch_file, say=say_now) -> list[Path]:
     """Download the staged packages of the pinned base set that `have` (name -> sha256) does not hold, each checked against
     the sha256 in its name; fetch_file is source.fetch_file."""
     base = lock["freebsd_base"]
