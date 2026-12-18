@@ -131,7 +131,7 @@ poudriere ports -c -p farm -m null -M "$farm/ports"
 rm -rf "$packages"
 mkdir -p "$packages/All"
 given=$(find "$in/previous" -name '*.pkg' | wc -l | tr -d ' ')
-[ "$given" = 0 ] || find "$in/previous" -name '*.pkg' -exec cp {} "$packages/All/" +
+[ "$given" = 0 ] || find "$in/previous" -name '*.pkg' -exec sh -c 'cp "$@" "$0"' "$packages/All/" {} +
 say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l < "$in/list" | tr -d ' ') ports, $builders builders"
 # Packages that nothing on the list needs any more go first; poudriere decides what to build again.
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
