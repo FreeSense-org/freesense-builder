@@ -175,6 +175,10 @@ def validate(data: dict, name: str) -> None:
                     "schemas", "layers", "optional", "workspace", "workflows", "runner"):
         if section not in data:
             raise ValueError(f"lines/{name}/line.json has no {section}")
+    farm = data["farm"]
+    if not (isinstance(farm.get("keep"), int) and farm["keep"] >= 1 and isinstance(farm.get("current_valid_days"), int)
+            and 7 <= farm["current_valid_days"] <= 60):
+        raise ValueError(f"lines/{name}/line.json farm needs keep >= 1 and current_valid_days between 7 and 60")
     if not data["layers"] or len({layer["name"] for layer in data["layers"]}) != len(data["layers"]):
         raise ValueError(f"lines/{name}/line.json needs one or more layers with different names")
     if sum(1 for entry in data["archs"] if entry["enabled"]) != 1:

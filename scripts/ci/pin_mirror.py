@@ -5,7 +5,10 @@ usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR [--output
        pin_mirror.py mirror   --lock lines/<line>/lock.json --work DIR          (needs the broker credential; only v2-pin.yml)
        pin_mirror.py image    --lock lines/<line>/lock.json --work DIR --image FILE.qcow2.xz --output DIR   (broker credential)
        pin_mirror.py apply    --lock lines/<line>/lock.json --work DIR --proposal DIR
-       pin_mirror.py farm     --lock lines/<line>/lock.json --work DIR --repository DIR --output DIR      (broker credential)
+       pin_mirror.py records  --lock lines/<line>/lock.json --work DIR --repository DIR --record FILE --output DIR
+                                                                 (farm key in FARM_KEY_B64; only the sign-farm job)
+       pin_mirror.py farm     --lock lines/<line>/lock.json --work DIR --repository DIR --records DIR --output DIR
+                                                                 (broker credential)
        pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --proposal DIR --output DIR
 
 `plan` reads FreeBSD's base_weekly catalogue, verifies its signature, and says whether it is newer than the set the lock
@@ -20,16 +23,21 @@ The parts of a proposal are fragments: lock-base.json (freebsd_base, freebsd_sou
 newer set exists, lock-ports.json (ports_source: freebsd-ports main now) from `plan` always, lock-image.json (builder_image)
 from `image`, lock-farm.json (packages) from `farm`. `apply` writes them into the lock of a job's checkout, so the jobs after
 `plan` build with the proposed pin; `propose` joins them into lock-proposal.json.
-`farm` writes a signed farm repository (build/farm-build, build/sign-repo) once to sets/<set>/packages/<id>/ (id: the start of
-its catalogue's sha256), farm.json last, then moves sets/<set>/packages/index.json and deletes the farms of that set older
-than the newest `farm.keep` of line.json, never the one the lock names. Pruning a whole set deletes its farms too.
+`records` (in the signing job, beside build/sign-repo) writes the signed records of a farm run (build/farm.py): <id>/farm.json,
+runs/<UTC time>.json, latest-run.json and, for a complete run, current.json, each with its Ed25519 signature (.sig) made with
+the farm key; the sequence is one more than the newest live record's. `farm` verifies them again, writes the farm repository
+once to sets/<set>/packages/<id>/ (id: the start of its catalogue's sha256), then farm.json and the run record, then moves
+latest-run.json and current.json (only if no other run moved them since the signing job read them), then index.json, and
+deletes the farms of the set older than the newest `farm.keep` of line.json, never the ones the pointers name. A failed farm
+run is published too, as status partial: the next run continues from it, a build never takes it. Pruning a whole set
+deletes its farms and records too.
 
 The credential is the broker's role v2-mirror-writer (docs/credential-broker.md), issued to v2-pin.yml dispatched on the 2.0 branch.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import hashlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -189,7 +197,8 @@ def key_of(identifier: str, path: str) -> str:
 
 
 def put_replace(key: str, data: bytes, session: PinSession, run=publish.aws) -> None:
-    """The two small pointer objects are the only ones that change after they are written."""
+    """The pointer objects (the pin's current.json and index.json, a farm's pointers and their signatures) are the only ones
+    that change after they are written."""
     with tempfile.NamedTemporaryFile(prefix="freesense-pin.", suffix=".json", delete=False) as stream:
         stream.write(data)
         name = stream.name
@@ -259,6 +268,7 @@ def renew(lock: dict, archive: Path, entries: list[dict], fingerprint: str, work
         farms = farm_ids(entry, old, reader)
         for identifier in farms:
             delete_farm(entry, old, identifier, session, run, reader)
+        delete_farm_records(entry, old, session, run, reader)
         if farms:
             delete(key_of(old, "packages/index.json"), session, run)
         for item in old_description["files"]:
@@ -354,14 +364,25 @@ def farm_ids(lock_entry: dict, identifier: str, reader=public_json) -> list[str]
     return ids
 
 
-def delete_farm(lock_entry: dict, identifier: str, farm: str, session: PinSession, run=publish.aws, reader=public_json) -> None:
-    """Every file farm.json lists, then farm.json itself."""
-    description = reader(f"{lock_entry['mirror']}/sets/{identifier}/packages/{farm}/farm.json")
+def delete_farm(lock_entry: dict, identifier: str, farm_name: str, session: PinSession, run=publish.aws,
+                reader=public_json) -> None:
+    """Every file farm.json lists, then farm.json and its signature."""
+    description = reader(f"{lock_entry['mirror']}/sets/{identifier}/packages/{farm_name}/farm.json")
     if description is None:
         return
     for item in description["files"]:
-        delete(key_of(identifier, f"packages/{farm}/{item['path']}"), session, run)
-    delete(key_of(identifier, f"packages/{farm}/farm.json"), session, run)
+        delete(key_of(identifier, f"packages/{farm_name}/{item['path']}"), session, run)
+    for name in ("farm.json", "farm.json.sig"):
+        delete(key_of(identifier, f"packages/{farm_name}/{name}"), session, run)
+
+
+def delete_farm_records(lock_entry: dict, identifier: str, session: PinSession, run=publish.aws, reader=public_json) -> None:
+    """The run records and pointers of a set that is pruned."""
+    latest = reader(f"{lock_entry['mirror']}/sets/{identifier}/packages/latest-run.json") or {}
+    names = [name for name in latest.get("history", []) if re.fullmatch(r"runs/[0-9]{8}T[0-9]{6}Z\.json", name)]
+    for name in [*names, "latest-run.json", "current.json"]:
+        for suffix in ("", ".sig"):
+            delete(key_of(identifier, f"packages/{name}{suffix}"), session, run)
 
 
 def farm_files(repository: Path) -> list[tuple[str, Path, str]]:
@@ -378,40 +399,113 @@ def farm_files(repository: Path) -> list[tuple[str, Path, str]]:
     return files
 
 
-def publish_farm(lock: dict, repository: Path, record: dict, destination: Path, session: PinSession, run=publish.aws,
-                 reader=public_json, key_path: Path | None = None) -> list[str]:
-    """Upload the signed farm once (farm.json last), move the set's farm index, prune, and write lock-farm.json."""
-    entry = lock["freebsd_base"]
-    identifier = entry["set"]
+def live_sequence(lock: dict, fetch=farm.fetch_bytes, public: bytes | None = None) -> int:
+    """The highest sequence of the set's live pointers (signatures verified); 0 before the first farm run."""
+    found = [farm.latest_run(lock, fetch, public), farm.fetch_signed(f"{farm.packages_url(lock)}/current.json", fetch, public)]
+    return max([document["sequence"] for document in found if document] + [0])
+
+
+def farm_records(lock: dict, repository: Path, record: dict, signing_key, now, fetch=farm.fetch_bytes,
+                 public: bytes | None = None) -> dict[str, tuple[bytes, bytes]]:
+    """The signed records of one farm run: path below sets/<set>/packages/ -> (record, signature)."""
+    identifier = lock["freebsd_base"]["set"]
+    if record.get("status") not in farm.STATUSES:
+        raise ValueError(f"the farm record has no known status: {record.get('status')!r}")
+    if record.get("freebsd_base_set") != identifier:
+        raise ValueError(f"the farm was built on base set {record.get('freebsd_base_set')}, the lock pins {identifier}")
     files = farm_files(repository)
     catalogue_sha256 = dict((path, digest) for path, _, digest in files)["packagesite.pkg"]
-    farm_id = farm.farm_id(catalogue_sha256)
-    prefix = f"packages/{farm_id}"
-    for path, file, digest in files:
-        publish.put_immutable(key_of(identifier, f"{prefix}/{path}"), file, digest, session, run, say)
-    description = {**record, "catalogue_sha256": catalogue_sha256,
+    farm_name = farm.farm_id(catalogue_sha256)
+    latest = farm.latest_run(lock, fetch, public)
+    sequence = live_sequence(lock, fetch, public) + 1
+    run_record = farm.run_name(now)
+    pointer = {"set": identifier, "sequence": sequence, "farm": farm_name, "status": record["status"],
+               "catalogue_sha256": catalogue_sha256, "key_sha256": farm.key_sha256(), "built_at": record["built_at"],
+               "ports_commit": record["ports_commit"], "run": run_record}
+    description = {**record, **pointer, "schema": farm.RECORD_SCHEMA,
                    "files": [{"path": path, "sha256": digest, "size": file.stat().st_size} for path, file, digest in files]}
+    documents = {f"{farm_name}/farm.json": description, run_record: description,
+                 "latest-run.json": {**pointer, "schema": farm.LATEST_SCHEMA,
+                                     "history": [run_record, *(latest or {}).get("history", [])]}}
+    if record["status"] == "complete":
+        documents["current.json"] = {**pointer, "schema": farm.CURRENT_SCHEMA, "expires": farm.expiry(now)}
+    return {path: farm.signed(document, signing_key) for path, document in documents.items()}
+
+
+def write_records(records: dict[str, tuple[bytes, bytes]], destination: Path) -> None:
+    for path, (data, signature) in records.items():
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.with_name(target.name + ".sig").write_bytes(signature)
+
+
+def read_records(folder: Path, public: bytes | None = None) -> dict[str, tuple[bytes, bytes, dict]]:
+    """The records of the signing job, each verified again with the committed farm key."""
+    found = {}
+    for file in sorted(folder.rglob("*.json")):
+        path = file.relative_to(folder).as_posix()
+        if not re.fullmatch(r"[0-9a-f]{16}/farm\.json|runs/[0-9]{8}T[0-9]{6}Z\.json|latest-run\.json|current\.json", path):
+            raise ValueError(f"unexpected farm record {path}")
+        data, signature = file.read_bytes(), file.with_name(file.name + ".sig").read_bytes()
+        found[path] = (data, signature, farm.verified(data, signature, path, public))
+    return found
+
+
+def publish_farm(lock: dict, repository: Path, records: Path, destination: Path, session: PinSession, run=publish.aws,
+                 reader=public_json, fetch=farm.fetch_bytes, public: bytes | None = None) -> list[str]:
+    """Upload a signed farm run: the repository and its records once, then the pointers, then the index; prune."""
+    entry = lock["freebsd_base"]
+    identifier = entry["set"]
+    documents = read_records(records, public)
+    latest = documents.get("latest-run.json")
+    if not latest:
+        raise ValueError("the signed records have no latest-run.json")
+    pointer = latest[2]
+    farm.check_pointer(pointer, lock, farm.LATEST_SCHEMA)
+    files = farm_files(repository)
+    if dict((path, digest) for path, _, digest in files)["packagesite.pkg"] != pointer["catalogue_sha256"]:
+        raise ValueError("the signed records are for another farm repository")
+    farm_name = pointer["farm"]
+    if set(documents) - {f"{farm_name}/farm.json", pointer["run"], "latest-run.json", "current.json"} or \
+            ("current.json" in documents) != (pointer["status"] == "complete"):
+        raise ValueError("the signed records do not belong together")
+    for path, file, digest in files:
+        publish.put_immutable(key_of(identifier, f"packages/{farm_name}/{path}"), file, digest, session, run, say)
     with tempfile.TemporaryDirectory(prefix="freesense-farm.") as directory:
-        written = Path(directory) / "farm.json"
-        written.write_text(json.dumps(description, indent=1) + "\n", encoding="utf-8", newline="\n")
-        publish.put_immutable(key_of(identifier, f"{prefix}/farm.json"), written, source.sha256(written), session, run, say)
+        folder = Path(directory)
+        for path in (f"{farm_name}/farm.json", pointer["run"]):
+            data, signature, _ = documents[path]
+            for suffix, body in (("", data), (".sig", signature)):
+                written = folder / "record"
+                written.write_bytes(body)
+                publish.put_immutable(key_of(identifier, f"packages/{path}{suffix}"), written, source.sha256(written), session, run, say)
+    # The pointers move only from the state the signing job saw: a sequence is never used twice or lowered.
+    if (live := live_sequence(lock, fetch, public)) != pointer["sequence"] - 1:
+        raise ValueError(f"the live farm records moved to sequence {live} after these were signed; run the farm again")
+    for path in ("latest-run.json", "current.json"):
+        if path in documents:
+            data, signature, _ = documents[path]
+            put_replace(key_of(identifier, f"packages/{path}"), data, session, run)
+            put_replace(key_of(identifier, f"packages/{path}.sig"), signature, session, run)
+    lines = [f"- farm {farm_name} of set {identifier} ({pointer['status']}, sequence {pointer['sequence']}): {len(files)} files, "
+             f"{sum(file.stat().st_size for _, file, _ in files) // (1 << 20)} MiB; record {pointer['run']}"]
     held = farm_ids(entry, identifier, reader)
-    ordered = [farm_id, *[value for value in held if value != farm_id]]
-    locked = lock["packages"].get("catalogue_sha256")
-    keep_also = farm.farm_id(locked) if locked and f"/sets/{identifier}/" in lock["packages"]["repository"] else None
-    kept = ordered[:FARM_KEEP] + ([keep_also] if keep_also in ordered[FARM_KEEP:] else [])
+    ordered = [farm_name, *[value for value in held if value != farm_name]]
+    current = reader(f"{entry['mirror']}/sets/{identifier}/packages/current.json") or {}
+    named = {farm_name, current.get("farm")}
+    kept = [value for value in ordered if value in ordered[:FARM_KEEP] or value in named]
     put_replace(farm_index_key(identifier), (json.dumps({"schema": "freesense.farm-index/v1", "farms": kept}, indent=1) + "\n").encode(),
                 session, run)
-    lines = [f"- farm {farm_id} of set {identifier}: {len(files)} files, {sum(file.stat().st_size for _, file, _ in files) // (1 << 20)} MiB"]
     for old in ordered:
         if old not in kept:
             delete_farm(entry, identifier, old, session, run, reader)
             lines.append(f"- pruned farm {old}")
-    key = (key_path or LINE.root / LINE.data["farm"]["pub_key_path"]).read_bytes()
-    fragment = {"packages": {"repository": farm.repository_url(entry, identifier, catalogue_sha256),
-                             "catalogue_sha256": catalogue_sha256, "key_sha256": hashlib.sha256(key).hexdigest()}}
     destination.mkdir(parents=True, exist_ok=True)
-    (destination / "lock-farm.json").write_text(json.dumps(fragment, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if pointer["status"] == "complete":
+        lines.append(f"- current.json names farm {farm_name} until {documents['current.json'][2]['expires']}")
+        fragment = {"packages": {"farm": "current", "key_sha256": farm.key_sha256()}}
+        (destination / "lock-farm.json").write_text(json.dumps(fragment, indent=1) + "\n", encoding="utf-8", newline="\n")
     return lines
 
 
@@ -448,14 +542,15 @@ def seed_image(lock: dict, image: Path, session: PinSession, run=publish.aws) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "mirror", "image", "apply", "farm", "propose"))
+    parser.add_argument("command", choices=("plan", "mirror", "image", "apply", "records", "farm", "propose"))
     parser.add_argument("--lock", type=Path, default=LINE.directory / "lock.json", help="default: lines/<line>/lock.json")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--proposal", type=Path, help="apply, propose: the folder of the fragments")
     parser.add_argument("--image", type=Path, help="image: the builder image (.qcow2.xz) to upload")
     parser.add_argument("--repository", type=Path, help="farm: the signed farm repository")
-    parser.add_argument("--record", type=Path, help="farm: farm-record.json of build/farm-build")
+    parser.add_argument("--record", type=Path, help="records: farm-record.json of build/farm-build")
+    parser.add_argument("--records", type=Path, help="farm: the signed records of the sign-farm job")
     args = parser.parse_args()
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
     if args.command == "apply":
@@ -473,12 +568,21 @@ def main() -> None:
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / "lock-image.json").write_text(json.dumps({"builder_image": found}, indent=1) + chr(10), encoding="utf-8")
         return
-    if args.command == "farm":
+    if args.command == "records":
         if not args.repository or not args.record or not args.output:
-            raise ValueError("farm needs --repository DIR, --record FILE and --output DIR")
+            raise ValueError("records needs --repository DIR, --record FILE and --output DIR")
+        import trust
+        key = trust.load_signing_key(os.environ.pop("FARM_KEY_B64", ""), farm.public_key_file())
         record = json.loads(args.record.read_text(encoding="utf-8"))
+        records = farm_records(lock, args.repository, record, key, datetime.now(timezone.utc))
+        write_records(records, args.output)
+        summary([f"## {LINE.name} farm records", *[f"- signed {path}" for path in sorted(records)]])
+        return
+    if args.command == "farm":
+        if not args.repository or not args.records or not args.output:
+            raise ValueError("farm needs --repository DIR, --records DIR and --output DIR")
         summary([f"## {LINE.name} package farm",
-                 *publish_farm(lock, args.repository, record, args.output, PinSession(dict(os.environ)))])
+                 *publish_farm(lock, args.repository, args.records, args.output, PinSession(dict(os.environ)))])
         return
     entry = lock["freebsd_base"]
     archive, entries, fingerprint = upstream(entry, args.work)

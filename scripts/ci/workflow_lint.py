@@ -74,6 +74,9 @@ SIGNING_CONDITION = f"    if: {REF} && github.event_name == 'workflow_dispatch'"
 SIGNING_ACTIONS = ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@")
 # The other one: the job of v2-pin.yml that signs the package farm with the farm key.
 FARM_SIGNING_JOB = "sign-farm"
+# A failed farm run that built something is signed too (status partial), so that the next run continues from it.
+FARM_SIGNING_CONDITION = (SIGNING_CONDITION + " && !cancelled() && (needs.farm.outputs.status == 'complete' || "
+                          "needs.farm.outputs.status == 'partial')")
 FARM_SIGNING_ENVIRONMENT = re.compile(r"^    environment: packages-\$\{\{ inputs\.line \}\}\s*$")
 FARM_SIGNING_SECRET = re.compile(rf"^          [A-Z0-9_]+: \$\{{\{{ secrets\.{FARM_SECRET} \}}\}}\s*$")
 # The only jobs that may use the self-hosted runner: the build's and the farm's of v2-pin.yml.
@@ -149,7 +152,7 @@ def job_range(lines: list[str], name: str) -> range:
 
 
 def signing_exception(lines: list[str], name: str = SIGNING_JOB, environment_line: re.Pattern = SIGNING_ENVIRONMENT,
-                      secret_line: re.Pattern = SIGNING_SECRET) -> tuple[set[int], list[str]]:
+                      secret_line: re.Pattern = SIGNING_SECRET, condition: str = SIGNING_CONDITION) -> tuple[set[int], list[str]]:
     """The lines of the signing job that may name the environment and the secret, and what is wrong with that job."""
     job = job_range(lines, name)
     environment = [number for number in job if environment_line.match(lines[number])]
@@ -159,7 +162,7 @@ def signing_exception(lines: list[str], name: str = SIGNING_JOB, environment_lin
     problems = []
     if len(environment) != 1 or len(secret) != 1:
         problems.append("the signing job names its environment once and its secret once")
-    if SIGNING_CONDITION not in [lines[number].rstrip() for number in job]:
+    if condition not in [lines[number].rstrip() for number in job]:
         problems.append(f"the signing job runs only for a dispatch of the {BRANCH} branch")
     if any(re.match(r"^\s+[a-z-]+\s*:\s*writeb", lines[number]) for number in job):
         problems.append("the signing job has no write permission")
@@ -439,7 +442,8 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
          weekly: bool = False, pin: bool = False, nightly: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = (signing_exception(lines) if build
-                            else signing_exception(lines, FARM_SIGNING_JOB, FARM_SIGNING_ENVIRONMENT, FARM_SIGNING_SECRET) if pin
+                            else signing_exception(lines, FARM_SIGNING_JOB, FARM_SIGNING_ENVIRONMENT, FARM_SIGNING_SECRET,
+                                                   FARM_SIGNING_CONDITION) if pin
                             else (set(), []))
     runner_lines, problems = runner_exception(lines) if build or pin else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems

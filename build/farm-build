@@ -5,9 +5,11 @@ list   derive the ports a build asks for from the workspace and compare them wit
        keeping the options and reasons). Names come from the locked repository's catalogue, then FreeBSD's `latest` for a
        package the farm does not have yet.
 build  build every port of farm.json with poudriere in a throwaway VM from the pinned builder image: the jail is the
-       pinned FreeBSD base set, the ports tree is lock.json ports_source. The packages of the locked farm are given to
-       poudriere first, so only what changed is built again (--clean builds everything). The unsigned repository and its
-       logs land in <work>/out/farm; build/sign-repo signs it with the farm key and scripts/ci/pin_mirror.py publishes it.
+       pinned FreeBSD base set, the ports tree is lock.json ports_source. The packages of the newest farm run of the set
+       (latest-run.json, complete or partial, signature verified) are given to poudriere first, so only what changed or
+       failed is built again (--clean builds everything). The unsigned repository, its record and the logs land in
+       <work>/out, also when poudriere failed (record status partial, exit 1): build/sign-repo signs it with the farm key
+       and scripts/ci/pin_mirror.py publishes it, so a fixed run continues where this one stopped.
        Needs Linux with KVM and QEMU, like build/build.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
@@ -54,7 +56,7 @@ def download(url: str, destination: Path) -> Path:
 
 
 def locked_catalogue(lock: dict, work: Path) -> Path:
-    """The catalogue lock.json packages names; a farm's must have its pinned checksum."""
+    """The catalogue of the repository lock["packages"] names (farm.effective): a farm's must have its checksum."""
     entry = lock["packages"]
     archive = work / "catalogue/locked-packagesite.pkg"
     if entry.get("catalogue_sha256"):
@@ -64,6 +66,7 @@ def locked_catalogue(lock: dict, work: Path) -> Path:
 
 def listing(work: Path, write: bool) -> int:
     lock = stages.LINE.lock()
+    lock["packages"] = farm.effective(lock)
     module = stages.optional_module()
     base = json.loads(stages.LINE.base_provides.read_text(encoding="utf-8"))
     ours, wanted = farm.asked(WORKSPACE, lock, module.published(WORKSPACE), module.requirements)
@@ -100,37 +103,19 @@ def jail_packages(lock: dict, work: Path) -> list[Path]:
     return files
 
 
-def previous_packages(lock: dict, work: Path) -> list[Path]:
-    """The packages of the locked farm, each checked against its catalogue; none before the first farm."""
-    entry = lock["packages"]
-    if not entry.get("catalogue_sha256"):
-        return []
+def resumed_packages(lock: dict, work: Path, fetch=farm.fetch_bytes) -> tuple[list[Path], dict | None]:
+    """The packages of the newest farm run of the pinned base set, each checked against the catalogue checksum of the
+    signed run record; none before the first run of the set."""
+    run = farm.latest_run(lock, fetch)
+    if run is None:
+        return [], None
+    base = f"{farm.packages_url(lock)}/{run['farm']}"
+    catalogue = source.fetch_file(work / "resume/packagesite.pkg", [f"{base}/packagesite.pkg"], run["catalogue_sha256"], None)
     files = []
-    for name, row in sorted(catalogue_of(locked_catalogue(lock, work)).items()):
+    for name, row in sorted(catalogue_of(catalogue).items()):
         path = row["repopath"].removeprefix("./")
-        files.append(source.fetch_file(work / "previous" / path.rsplit("/", 1)[-1], [f"{entry['repository']}/{path}"], row["sum"], None))
-    return files
-
-
-def kept_packages(keep: Path, lock: dict) -> list[Path]:
-    """Packages an earlier run built on this base set (kept on the runner, also when it failed)."""
-    return sorted((keep / lock["freebsd_base"]["set"]).glob("*.pkg"))
-
-
-def refresh_keep(keep: Path, lock: dict, built: Path) -> int:
-    """Keep the packages of this run for the next one; only the current base set is kept."""
-    target = keep / lock["freebsd_base"]["set"]
-    files = sorted(built.glob("*.pkg")) if built.is_dir() else []
-    if not files:
-        return 0
-    for other in keep.glob("*"):
-        if other != target:
-            shutil.rmtree(other, ignore_errors=True) if other.is_dir() else other.unlink()
-    shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True)
-    for path in files:
-        shutil.copyfile(path, target / path.name)
-    return len(files)
+        files.append(source.fetch_file(work / "resume" / path.rsplit("/", 1)[-1], [f"{base}/{path}"], row["sum"], None))
+    return files, run
 
 
 def guest_body(lock: dict, jobs: int) -> str:
@@ -171,7 +156,7 @@ def verify(repository: Path, ports: dict, lock: dict) -> dict:
     return catalogue
 
 
-def build(work: Path, clean: bool, keep: Path | None = None) -> None:
+def build(work: Path, clean: bool) -> None:
     lock = stages.LINE.lock()
     ports = farm.load()
     work.mkdir(parents=True, exist_ok=True)
@@ -182,21 +167,19 @@ def build(work: Path, clean: bool, keep: Path | None = None) -> None:
     (given / "previous").mkdir()
     for path in jail_packages(lock, work / "download"):
         os.link(path, given / "base" / path.name)
-    if clean and keep:
-        shutil.rmtree(keep, ignore_errors=True)
-    reused = [] if clean else previous_packages(lock, work / "download")
+    reused, run = ([], None) if clean else resumed_packages(lock, work / "download")
     for path in reused:
         os.link(path, given / "previous" / path.name)
-    kept = [] if clean or not keep else [path for path in kept_packages(keep, lock) if not (given / "previous" / path.name).exists()]
-    for path in kept:
-        shutil.copyfile(path, given / "previous" / path.name)
     shutil.copyfile(BUILD / "guest/farm.sh", given / "farm.sh")
     (given / "make.conf").write_text(farm.make_conf(ports, lock), encoding="utf-8", newline="\n")
     (given / "list").write_text(farm.bulk_list(ports), encoding="utf-8", newline="\n")
-    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of the locked farm and {len(kept)} of earlier runs"
-          " given to poudriere", flush=True)
+    resumed = f"run {run['run']} ({run['status']}, sequence {run['sequence']})" if run else "no earlier run of this base set"
+    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of {resumed} given to poudriere", flush=True)
     image = vm.image(lock, work / "images")
     host = [*lock["build_host"]["packages"], *farm.FARM_HOST]
+    # The VM's own tools (poudriere, git...) come from the farm builds use, or FreeBSD's catalogue before the first farm.
+    host_repository = farm.host_repository(lock)
+    failure = None
     with vm.Scratch(work / "vm") as directory:
         incoming = vm.archive(directory / "in.raw", given, sorted(path.name for path in given.iterdir()))
         outgoing = vm.sparse(directory / "out.raw", 40)
@@ -204,23 +187,33 @@ def build(work: Path, clean: bool, keep: Path | None = None) -> None:
         body = guest_body(lock, cpus)
         try:
             vm.boot(directory, image, {"fsin": (incoming, True), "fsout": (outgoing, False)},
-                    lambda nonce: vm.guest_script(nonce, packages.repository_conf(lock["packages"]), host, True, body,
-                                                  packages.farm_key(lock)),
+                    lambda nonce: vm.guest_script(nonce, packages.repository_conf(host_repository), host, True, body,
+                                                  packages.farm_key(lock) if host_repository.get("key_sha256") else ""),
                     WORK_GIB, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 11 * 3600), live=work / vm.LIVE)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            failure = error
         finally:
             if outgoing.is_file() and outgoing.stat().st_size:
                 try:
                     collect(outgoing, work / "out")
                 except (ValueError, subprocess.CalledProcessError) as error:
                     print(f"  farm: {error}", flush=True)
-                if keep:
-                    count = refresh_keep(keep, lock, work / "out/farm/All")
-                    if count:
-                        print(f"  farm: {count} packages kept in {keep} for the next run", flush=True)
-    catalogue = verify(work / "out/farm", ports, lock)
     built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    (work / "out/farm-record.json").write_text(json.dumps(farm.record(ports, lock, catalogue, built_at), indent=1) + "\n",
-                                               encoding="utf-8", newline="\n")
+    record_file = work / "out/farm-record.json"
+    record_file.unlink(missing_ok=True)
+    if failure is not None:
+        built = sorted((work / "out/farm/All").glob("*.pkg")) if (work / "out/farm/All").is_dir() else []
+        failed_file = work / "out/failed.txt"
+        failed = failed_file.read_text(encoding="utf-8").split() if failed_file.is_file() else []
+        if built:
+            record_file.write_text(json.dumps(farm.record(ports, lock, {}, built_at, "partial", failed, len(built)), indent=1)
+                                   + "\n", encoding="utf-8", newline="\n")
+            print(f"  farm: partial run, {len(built)} packages in {work / 'out/farm'} (failed: {', '.join(failed) or 'unknown'});"
+                  " it is signed and published so that the next run continues from it", flush=True)
+        raise failure
+    catalogue = verify(work / "out/farm", ports, lock)
+    record_file.write_text(json.dumps(farm.record(ports, lock, catalogue, built_at), indent=1) + "\n",
+                           encoding="utf-8", newline="\n")
     print(f"  farm: {len(catalogue)} packages in {work / 'out/farm'}, unsigned", flush=True)
 
 
@@ -232,13 +225,12 @@ def main() -> None:
     listed.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR") or "/tmp") / "freesense-farm-list")
     built = commands.add_parser("build")
     built.add_argument("--work", type=Path, required=True)
-    built.add_argument("--clean", action="store_true", help="build every port again, without the locked farm's packages")
-    built.add_argument("--keep", type=Path, help="keep the packages of this run here (also after a failure) and start from them")
+    built.add_argument("--clean", action="store_true", help="build every port again, without the packages of earlier runs")
     args = parser.parse_args()
     try:
         if args.command == "list":
             sys.exit(listing(args.work.resolve(), args.write))
-        build(args.work.resolve(), args.clean, args.keep.resolve() if args.keep else None)
+        build(args.work.resolve(), args.clean)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")
 

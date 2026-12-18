@@ -79,6 +79,13 @@ class Context:
         self.logs = self.out / "logs"
         self.public_key, self.public_key_given = stages.PUBLIC_KEY, False
         self.lock = stages.LINE.lock()
+        # The farm a build takes is chosen once, by the check stage (farm.current: signed current.json of the pinned set);
+        # the later stages read it from the check record, so the whole build uses one farm.
+        self.locked_packages = self.lock["packages"]
+        recorded = self.out / "packages.json"
+        chosen = json.loads(recorded.read_text(encoding="utf-8")).get("source") if recorded.is_file() else None
+        self.lock["packages"] = farm.effective(self.lock, chosen) if chosen or not farm.follows_current(self.lock) else \
+            self.locked_packages
         target = self.lock["targets"].get(self.lock["target"], {})
         if not target.get("enabled"):
             raise ValueError(f"target {self.lock['target']} is not enabled in lock.json")
@@ -293,6 +300,13 @@ def check(context: Context) -> None:
         attempt("patched files outside the kernel", patched_files)
 
     def package_set():
+        if farm.follows_current(context.lock):
+            # A check always takes the farm current.json names now.
+            chosen = farm.effective({**context.lock, "packages": context.locked_packages})
+            if chosen != context.lock["packages"]:
+                context.lock["packages"], context.refresh = chosen, True
+            print(f"    farm {chosen['farm']} (sequence {chosen['sequence']}, built {chosen['built_at']}, "
+                  f"ports {chosen['ports_commit'][:12]})")
         base = json.loads(stages.LINE.base_provides.read_text(encoding="utf-8"))
         if (base["freebsd_commit"], base["base_catalogue_sha256"]) != (pin["commit"], official["catalogue_sha256"]):
             raise ValueError("base-provides.json was recorded for another pin; run record_base.py on the pinned repository")
@@ -316,7 +330,8 @@ def check(context: Context) -> None:
         ports = farm.load()
         result["errors"] += unknown + farm.stale(ports, derived) + farm.option_problems(ports, catalogue)
         context.out.mkdir(parents=True, exist_ok=True)
-        record = {"repository": lock["packages"]["repository"], "catalogue_sha256": source.sha256(archive),
+        record = {"repository": context.lock["packages"]["repository"], "catalogue_sha256": source.sha256(archive),
+                  "source": context.lock["packages"],
                   "built_by_us": result["built"], "base": result["base"], "base_packages": result["base_packages"],
                   "packages": packages.manifest(result["catalogue"])}
         if result["errors"]:

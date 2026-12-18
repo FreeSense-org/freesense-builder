@@ -46,7 +46,8 @@
 		"environment": "packages-2.0",
 		"key_secret": "FREESENSE_2_FARM_SIGNING_KEY_B64",
 		"pub_key_path": "keys/freesense-2.0-farm.pub",
-		"keep": 3
+		"keep": 3,
+		"current_valid_days": 21
 	},
 	"publish": {"environment": "publish-2.0"},
 	"schemas": {

@@ -83,6 +83,8 @@ logs=$data/logs/bulk/farm-farm/latest
 if [ -d "$logs/logs/errors" ]; then
 	cp "$logs"/logs/errors/*.log "$out/logs/" 2>/dev/null || :
 fi
+# The origins that failed, for the record of a partial run (build/farm-build).
+[ ! -f "$logs/.poudriere.ports.failed" ] || awk '{print $1}' "$logs/.poudriere.ports.failed" > "$out/failed.txt"
 for kind in failed skipped ignored; do
 	[ ! -s "$logs/.poudriere.ports.$kind" ] || { echo "build/farm: $kind:"; cat "$logs/.poudriere.ports.$kind"; }
 done

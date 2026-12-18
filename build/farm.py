@@ -1,8 +1,13 @@
 """The package farm of a line: every third-party package a build takes, built by us with poudriere from the pinned ports
 tree on the pinned FreeBSD base, signed with the farm key and kept in our mirror (build/farm-build, run by v2-pin.yml).
 
-A build reads the farm like any package repository (lock.json `packages`), so the closure logic of packages.py is
-unchanged; what changes is where the catalogue comes from. Building them ourselves means a package is never built for
+A build reads the farm like any package repository, so the closure logic of packages.py is unchanged; what changes is
+where the catalogue comes from. lock.json `packages` is {"farm": "current", "key_sha256": ...}: a build takes the newest
+complete farm of the pinned base set, named by sets/<set>/packages/current.json. Every record of a farm (current.json,
+latest-run.json, runs/<stamp>.json, <id>/farm.json) carries a detached Ed25519 signature (.sig) made with the farm key; a
+build and a resumed farm run accept a record only after that signature verifies against keys/freesense-2.0-farm.pub, and
+then each package only with the checksum the signed catalogue gives it. current.json expires (farm.current_valid_days)
+and its sequence only grows, so an old farm cannot be put back in place. Building them ourselves means a package is never built for
 a newer FreeBSD than the pin, and a security fix in the ports tree reaches the next farm run without waiting for
 FreeBSD's package builders.
 
@@ -13,9 +18,14 @@ the options and reasons are kept by hand. `build/build check` refuses a farm.jso
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
+import sys
+import urllib.error
+import urllib.request
 
 import line as release_line
 import packages
@@ -23,6 +33,11 @@ import packages
 LINE = release_line.active()
 FARM = LINE.directory / "farm.json"
 RECORD_SCHEMA = f"freesense.{LINE.data['r2']['prefix']}-farm/v1"
+CURRENT_SCHEMA = f"freesense.{LINE.data['r2']['prefix']}-farm-current/v1"
+LATEST_SCHEMA = f"freesense.{LINE.data['r2']['prefix']}-farm-latest/v1"
+STATUSES = ("complete", "partial")
+TIME = "%Y-%m-%dT%H:%M:%SZ"
+MAX_RECORD = 4 << 20
 ORIGIN = re.compile(r"[a-z0-9][a-z0-9_+.-]*/[A-Za-z0-9][A-Za-z0-9_+.-]*(@[A-Za-z0-9_]+)?")
 OPTION = re.compile(r"[A-Z0-9_]+")
 HAND_KEPT = ("set", "unset", "why")
@@ -170,13 +185,17 @@ def osversion_problems(catalogue: dict, osversion: int) -> list[str]:
             if (found := int(entry.get("annotations", {}).get("FreeBSD_version", 0))) > osversion]
 
 
-def record(farm: dict, lock: dict, catalogue: dict, built_at: str) -> dict:
-    """What a built farm repository was built from and holds; scripts/ci/pin_mirror.py adds its signed catalogue's checksum
-    and files and publishes it as farm.json beside the repository."""
-    return {"schema": RECORD_SCHEMA, "line": LINE.name, "built_at": built_at,
+def record(farm: dict, lock: dict, catalogue: dict, built_at: str, status: str = "complete", failed: list[str] | None = None,
+           built: int | None = None) -> dict:
+    """What a farm run was built from and holds; scripts/ci/pin_mirror.py adds its signed catalogue's checksum, files and
+    sequence and publishes it as farm.json beside the repository and as runs/<time>.json. A partial run (poudriere failed)
+    names the ports that failed; the next run continues from its packages."""
+    if status not in STATUSES:
+        raise ValueError(f"unknown farm status {status}")
+    return {"schema": RECORD_SCHEMA, "line": LINE.name, "built_at": built_at, "status": status, "failed": sorted(failed or []),
             "freebsd_base_set": lock["freebsd_base"]["set"], "osversion": lock["freebsd_source"]["osversion"],
             "ports_commit": lock["ports_source"]["commit"],
-            "origins": sorted(farm["origins"]), "packages": len(catalogue),
+            "origins": sorted(farm["origins"]), "packages": len(catalogue) if built is None else built,
             "versions": {name: entry["version"] for name, entry in sorted(catalogue.items())}}
 
 
@@ -189,3 +208,173 @@ def farm_id(catalogue_sha256: str) -> str:
 
 def repository_url(lock_entry: dict, set_id: str, catalogue_sha256: str) -> str:
     return f"{lock_entry['mirror']}/sets/{set_id}/packages/{farm_id(catalogue_sha256)}"
+
+
+# --- signed records ------------------------------------------------------------------------------------------------
+
+def _trust():
+    folder = str(LINE.root / "scripts/ci")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import trust
+    return trust
+
+
+def public_key_file() -> Path:
+    return LINE.root / LINE.data["farm"]["pub_key_path"]
+
+
+def key_sha256() -> str:
+    return hashlib.sha256(public_key_file().read_bytes()).hexdigest()
+
+
+def document_bytes(document: dict) -> bytes:
+    return (json.dumps(document, indent=1, sort_keys=True) + "\n").encode("utf-8")
+
+
+def signed(document: dict, signing_key) -> tuple[bytes, bytes]:
+    """The record and its detached signature (base64 Ed25519 over exactly those bytes) made with the farm key."""
+    data = document_bytes(document)
+    return data, _trust().encode_signature(signing_key.sign(data))
+
+
+def verified(data: bytes, signature: bytes, what: str, public: bytes | None = None) -> dict:
+    """The record after its signature verifies against the committed farm key."""
+    trust = _trust()
+    raw = public or trust.pkg_public_raw(public_key_file().read_bytes())
+    try:
+        valid = trust.verify(raw, data, trust.decode_signature(signature))
+    except trust.TrustError:
+        valid = False
+    if not valid:
+        raise ValueError(f"the signature of {what} does not verify with the farm key")
+    return json.loads(data.decode("utf-8"))
+
+
+def fetch_bytes(url: str) -> bytes | None:
+    """A public file of the mirror; None when it does not exist."""
+    request = urllib.request.Request(url, headers={"User-Agent": LINE.user_agent, "Cache-Control": "no-cache"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read(MAX_RECORD + 1)
+    except urllib.error.HTTPError as error:
+        if error.code in (403, 404):
+            return None
+        raise
+    if len(data) > MAX_RECORD:
+        raise ValueError(f"{url} is larger than a farm record may be")
+    return data
+
+
+def packages_url(lock: dict) -> str:
+    base = lock["freebsd_base"]
+    return f"{base['mirror']}/sets/{base['set']}/packages"
+
+
+def fetch_signed(url: str, fetch=fetch_bytes, public: bytes | None = None) -> dict | None:
+    """A signed record of the mirror, verified; None when the record does not exist. A record without its signature, or
+    with a signature that does not verify, is an error, never "no record"."""
+    data = fetch(url)
+    if data is None:
+        return None
+    signature = fetch(url + ".sig")
+    if signature is None:
+        raise ValueError(f"{url} has no signature")
+    return verified(data, signature, url.rsplit("/", 1)[-1], public)
+
+
+def check_pointer(document: dict, lock: dict, schema: str) -> None:
+    problems = []
+    if document.get("schema") != schema:
+        problems.append(f"schema is not {schema}")
+    if document.get("set") != lock["freebsd_base"]["set"]:
+        problems.append(f"it is for base set {document.get('set')}, the lock pins {lock['freebsd_base']['set']}")
+    if not re.fullmatch(r"[0-9a-f]{16}", str(document.get("farm", ""))):
+        problems.append("it names no farm id")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(document.get("catalogue_sha256", ""))) or \
+            farm_id(document.get("catalogue_sha256", "0" * 64)) != document.get("farm"):
+        problems.append("its catalogue checksum is not the farm's")
+    if not isinstance(document.get("sequence"), int) or document["sequence"] < 1:
+        problems.append("it has no sequence number")
+    if problems:
+        raise ValueError(f"{schema}: " + "; ".join(problems))
+
+
+def current(lock: dict, now: datetime | None = None, fetch=fetch_bytes, public: bytes | None = None) -> dict:
+    """The farm a build takes: the newest complete farm of the pinned base set (current.json, signature verified, not
+    expired, signed with the key the lock names)."""
+    url = f"{packages_url(lock)}/current.json"
+    document = fetch_signed(url, fetch, public)
+    if document is None:
+        raise ValueError(f"base set {lock['freebsd_base']['set']} has no farm yet ({url}); run v2-pin.yml")
+    check_pointer(document, lock, CURRENT_SCHEMA)
+    if document.get("status") != "complete":
+        raise ValueError("current.json names a farm that is not complete")
+    if document.get("key_sha256") != lock["packages"]["key_sha256"]:
+        raise ValueError("current.json names a farm signed with another key than lock.json packages.key_sha256")
+    expires = datetime.strptime(document["expires"], TIME).replace(tzinfo=timezone.utc)
+    if (now or datetime.now(timezone.utc)) >= expires:
+        raise ValueError(f"current.json expired at {document['expires']}: the farm was not renewed (run v2-pin.yml)")
+    return {"farm": document["farm"], "repository": f"{packages_url(lock)}/{document['farm']}",
+            "catalogue_sha256": document["catalogue_sha256"], "key_sha256": document["key_sha256"],
+            "sequence": document["sequence"], "built_at": document["built_at"], "ports_commit": document["ports_commit"]}
+
+
+def latest_run(lock: dict, fetch=fetch_bytes, public: bytes | None = None) -> dict | None:
+    """The newest farm run of the pinned base set, complete or partial (latest-run.json): where a new run continues."""
+    document = fetch_signed(f"{packages_url(lock)}/latest-run.json", fetch, public)
+    if document is not None:
+        check_pointer(document, lock, LATEST_SCHEMA)
+        if document.get("status") not in STATUSES:
+            raise ValueError("latest-run.json has no known status")
+    return document
+
+
+def follows_current(lock: dict) -> bool:
+    return lock["packages"].get("farm") == "current"
+
+
+def effective(lock: dict, recorded: dict | None = None, now: datetime | None = None, fetch=fetch_bytes) -> dict:
+    """The package repository a build uses. A lock that follows the farm gets the farm current.json names, or the one an
+    earlier stage of this build recorded (so every stage of a build uses the same farm); otherwise the lock's entry."""
+    if not follows_current(lock):
+        return lock["packages"]
+    if recorded:
+        if recorded.get("key_sha256") != lock["packages"]["key_sha256"] or "farm" not in recorded:
+            raise ValueError("the recorded farm is not one of the farm key lock.json names")
+        return recorded
+    return current(lock, now, fetch)
+
+
+def host_repository(lock: dict, now: datetime | None = None, fetch=fetch_bytes, public: bytes | None = None) -> dict:
+    """Where a builder VM gets its own tools (pkg, poudriere, git...): the farm of the pinned base set, or, while a new set
+    has no farm yet (the pin run that seeds its builder image and builds its farm), the newest valid farm of an older set
+    the mirror keeps. Packages built on an older FreeBSD run on a newer one. Never FreeBSD's catalogue once the lock
+    follows the farm."""
+    if not follows_current(lock):
+        return lock["packages"]
+    base = lock["freebsd_base"]
+    index = fetch(f"{base['mirror']}/index.json")
+    kept = json.loads(index.decode("utf-8")).get("sets", []) if index else []
+    older = sorted((value for value in kept if re.fullmatch(r"[0-9]{14}", str(value)) and value < base["set"]), reverse=True)
+    problems = []
+    for identifier in [base["set"], *older]:
+        trial = {**lock, "freebsd_base": {**base, "set": identifier}}
+        try:
+            return current(trial, now, fetch, public)
+        except ValueError as error:
+            problems.append(str(error))
+    raise ValueError("no valid farm for the builder's own tools: " + "; ".join(problems))
+
+
+def stamp(moment: datetime) -> str:
+    return moment.strftime(TIME)
+
+
+def run_name(moment: datetime) -> str:
+    """runs/<UTC time>.json: the record of one farm run."""
+    return moment.strftime("runs/%Y%m%dT%H%M%SZ.json")
+
+
+def expiry(moment: datetime) -> str:
+    return stamp(moment + timedelta(days=LINE.data["farm"]["current_valid_days"]))

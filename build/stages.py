@@ -569,7 +569,8 @@ def iso(context) -> None:
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
                 "source": record(context, "source"), "base": {k: record(context, "base")[k] for k in
                                                                 ("version", "official", "replaced", "kernel")},
-                "third_party": record(context, "check")["packages"], "packages_repository": {key: context.lock["packages"].get(key) for key in ("repository", "catalogue_sha256", "key_sha256")},
+                "third_party": record(context, "check")["packages"], "packages_repository": {key: context.lock["packages"].get(key) for key in
+                                        ("repository", "catalogue_sha256", "key_sha256", "farm", "sequence", "built_at", "ports_commit")},
                 "freesense": record(context, "freesense")["packages"], "media_packages": record(context, "repo")["packages"],
                 "layers": record(context, "repo")["layers"],
                 "builder_packages": context.builder_packages()}

@@ -36,9 +36,13 @@ index.json                           {"sets": [the newest three, newest first]}
 sets/<set>/pin.json                  id, catalogue sha256, key fingerprint, every file with sha256 and size (written last)
 sets/<set>/packagesite.pkg
 sets/<set>/Hashed/<package>.pkg      the appliance packages (no -dbg, -lib32, -tests, src)
-sets/<set>/packages/index.json       {"farms": [the newest farm ids of the set, newest first]}
-sets/<set>/packages/<id>/            a farm built on that set: All/*.pkg, packagesite.pkg, meta.conf ...
-sets/<set>/packages/<id>/farm.json   built_at, ports commit, osversion, origins, versions, every file (written last)
+sets/<set>/packages/index.json       {"farms": [the newest farm ids of the set, newest first]} (unsigned; pruning only)
+sets/<set>/packages/<id>/            a farm built on that set: All/*.pkg, packagesite.pkg (pkg-signed), meta.conf ...
+sets/<set>/packages/<id>/farm.json   status, sequence, ports commit, osversion, origins, versions, failed, every file
+sets/<set>/packages/runs/<UTC>.json  the record of each farm run (same content), complete or partial
+sets/<set>/packages/latest-run.json  the newest run of the set, any status: where the next farm run continues
+sets/<set>/packages/current.json     the newest complete farm: what builds take (expires after farm.current_valid_days)
+(every .json of a farm but index.json has a .sig beside it: base64 Ed25519 by the farm key over exactly its bytes)
 builder-image/<sha256>/<file>.qcow2.xz
 ```
 
@@ -90,23 +94,36 @@ it was a package). The farm is built with poudriere on exactly the pinned base, 
   `poudriere` itself), with the options we force (`set`, `unset`, `why`; openvpn, strongSwan, miniupnpd and scponly). The
   origins are written by `build/farm-build list --write`; `build/build check` refuses a farm.json that no longer matches what
   the sources ask for, and a farm catalogue whose packages lack a forced option or were built for a newer FreeBSD.
-- `lock.json` `packages` names the farm: `repository` (`<mirror>/sets/<set>/packages/<id>`), `catalogue_sha256` (checked by
-  the driver before anything is read) and `key_sha256` (of `keys/freesense-2.0-farm.pub`; pkg in the build VM verifies the
-  catalogue's signature with that key). `ports_source` is the commit the farm was built from.
+- `lock.json` `packages` is `{"farm": "current", "key_sha256": <sha256 of keys/freesense-2.0-farm.pub>}`: a build takes
+  the newest complete farm of the pinned base set without a pull request. Its check stage reads `current.json` once,
+  verifies its signature, its base set, its key and its expiry, and records the farm (id, sequence, catalogue checksum) in
+  the check record; every later stage and the release manifest (`packages_repository`) use that farm. Each package is
+  then checked against the sha256 of the catalogue whose checksum the signed record gives, and pkg in the build VM checks
+  the catalogue's own pkg signature with the same key.
+- Signing (`farm.signed`, `scripts/ci/trust.py`): the farm key is a pkg eddsa key. It signs the catalogue for pkg and the
+  records with standard Ed25519 (RFC 8032), which the build host verifies with `openssl`. Only the `sign-farm` job sees
+  the key (environment `packages-2.0`, GitHub-hosted, `main` only); the shared runner never does. A record without a
+  signature, or one that does not verify, is an error, never "no record". `current.json` carries a sequence that only
+  grows (the publish job refuses to move the pointers when another run moved them after the signing) and an expiry: an
+  old farm cannot be put back, and a farm that is not renewed stops the builds instead of ageing silently.
 - `v2-pin.yml` builds it: after a newer base set (with its builder image, which the farm's jail must match), or with
   `ports_only` for a ports fix between two pins. The farm job runs on the shared runner (gated like the build, 1.x first,
-  and in the same concurrency group as the builds); the packages of the locked farm are given to poudriere, so only what
-  changed is built again (`clean` builds everything). `sign-farm` signs it with the farm key (environment `packages-2.0`,
-  GitHub-hosted), `publish-farm` uploads it once and prunes the older farms of the set (`farm.keep` of line.json; never
-  the one the lock names). Pruning a whole set deletes its farms too.
+  and in the same concurrency group as the builds). The packages of the newest run of the set (`latest-run.json`, its
+  signature verified, complete or partial) are given to poudriere, so only what changed or failed is built again
+  (`clean` builds everything). When poudriere fails after building something, the run is still signed and published, as
+  status `partial` with the ports that failed: fix the cause, run `v2-pin.yml ports_only=true` again, and it continues
+  where the failed run stopped. A partial run never becomes `current.json`. `publish-farm` uploads a run once, then its
+  records, then the pointers, and prunes the older farms of the set (`farm.keep` of line.json; never the current one).
+  Pruning a whole set deletes its farms and records too.
+- While a new base set has no farm yet (the pin run that seeds its builder image), the builder's own tools come from the
+  newest valid farm of an older kept set (`farm.host_repository`); builds of the new set wait for its own farm.
 - Adding a dependency to a 2.0 source means: `build/farm-build list --write`, commit farm.json, run `v2-pin.yml
-  ports_only=true`, commit the proposal. Until then `build/build check` names the package that is missing.
+  ports_only=true`. Builds take the new farm as soon as it is complete. Until then `build/build check` names the package
+  that is missing.
 
 The first farm run takes hours (rust, go, qemu, php...): start it with `ignore_window=true`. Later runs build only what
-changed. The packages a run built are also kept on the runner (`$HOME/freesense2/farm-keep/<set>/`), even when the
-run failed: the next run on the same base set gives them to poudriere and continues where the last one stopped (poudriere
-still rebuilds a package whose version, options or dependencies changed). `clean=true` drops them; the disk quota may too. Before the first farm the lock names FreeBSD's `latest` catalogue (no `key_sha256`), and check fails on the
-forced options: nothing is built from it.
+changed. Before the first complete farm the lock names FreeBSD's `latest` catalogue (no `farm`), and check fails on the
+forced options: nothing is built from it. The proposal of the first complete run switches the lock to follow the farm.
 
 ## The builder image
 

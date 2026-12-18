@@ -249,6 +249,8 @@ def main() -> None:
     if os.geteuid() != 0:
         sys.exit("FAIL: run as root (file ownership of the unpacked tree)")
     lock = release_line.active().lock()
+    import farm
+    lock["packages"] = farm.host_repository(lock)
     root = args.work / "root"
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)

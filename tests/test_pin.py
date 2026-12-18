@@ -1,6 +1,7 @@
 """The pinned FreeBSD base package set: build/pinset.py, scripts/ci/pin_mirror.py and the renewal workflow."""
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -14,10 +15,14 @@ COMPONENT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(COMPONENT / "build"))
 sys.path.insert(0, str(COMPONENT / "scripts/ci"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import farm  # noqa: E402
 import line  # noqa: E402
 import pin_mirror  # noqa: E402
 import pinset  # noqa: E402
 import source  # noqa: E402
+import trust  # noqa: E402
+import trust_fixtures  # noqa: E402
 import workflow_lint  # noqa: E402
 
 LOCK = line.active().lock()
@@ -354,6 +359,22 @@ class FragmentTests(unittest.TestCase):
 
 
 class FarmPublicationTests(unittest.TestCase):
+    """A farm run's signed records in a fake bucket, read back the way a build and the next farm run read them."""
+
+    def setUp(self):
+        private, public = trust_fixtures.pkg_key_files(b"farm test key")
+        self.key, self.public = trust.PkgKey(private), trust.pkg_public_raw(public)
+        self.lock = json.loads(json.dumps(LOCK))
+        self.lock["packages"] = {"farm": "current", "key_sha256": farm.key_sha256()}
+        self.set, self.mirror = self.lock["freebsd_base"]["set"], self.lock["freebsd_base"]["mirror"]
+        self.fake = FakeR2()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.start = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
     def repository(self, root: Path, catalogue: bytes) -> Path:
         repository = root / "farm"
         (repository / "All").mkdir(parents=True)
@@ -369,51 +390,119 @@ class FarmPublicationTests(unittest.TestCase):
         session.credentials = lambda: {}
         return session
 
-    def test_a_farm_is_uploaded_once_below_its_set_with_farm_json_last_and_older_farms_are_pruned(self):
-        lock = json.loads(json.dumps(LOCK))
-        identifier = lock["freebsd_base"]["set"]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repository = self.repository(root, b"signed catalogue")
-            digest = hashlib.sha256(b"signed catalogue").hexdigest()
-            fake = FakeR2()
-            mirror = lock["freebsd_base"]["mirror"]
-            older = ["1" * 16, "2" * 16, "3" * 16]
-            documents = {f"{mirror}/sets/{identifier}/packages/index.json": {"farms": older}}
-            for old in older:
-                documents[f"{mirror}/sets/{identifier}/packages/{old}/farm.json"] = {"files": [{"path": "All/x.pkg"}]}
-                fake.objects[pin_mirror.key_of(identifier, f"packages/{old}/All/x.pkg")] = (b"x", {})
-                fake.objects[pin_mirror.key_of(identifier, f"packages/{old}/farm.json")] = (b"{}", {})
-            # The lock names the oldest of them: it stays although it is not among the newest three.
-            lock["packages"] = {"repository": f"{mirror}/sets/{identifier}/packages/{'3' * 16}", "catalogue_sha256": "3" * 64,
-                                "key_sha256": "k"}
-            key = root / "farm.pub"
-            key.write_bytes(b"public key")
-            lines = pin_mirror.publish_farm(lock, repository, {"schema": "x"}, root / "out", self.session(), fake, documents.get, key)
-            farm_id = digest[:16]
-            prefix = pin_mirror.key_of(identifier, f"packages/{farm_id}/")
-            written = [key for action, key in fake.log if action == "put-object" and key.startswith(prefix)]
-            self.assertEqual(prefix + "farm.json", written[-1])
-            self.assertEqual(6, len(set(written)))
-            description = json.loads(fake.objects[prefix + "farm.json"][0])
-            self.assertEqual(digest, description["catalogue_sha256"])
-            self.assertEqual({"All/libiconv-1.18,1.pkg", "All/php86-8.6.1.pkg", "All/pkg-2.4.pkg", "meta.conf", "packagesite.pkg"},
-                             {item["path"] for item in description["files"]})
-            index = json.loads(fake.objects[pin_mirror.farm_index_key(identifier)][0])
-            self.assertEqual([farm_id, "1" * 16, "2" * 16, "3" * 16], index["farms"])
-            # Nothing was pruned: the fourth is the locked one. A second farm drops "2...".
-            self.assertFalse(any("pruned" in line for line in lines))
-            fragment = json.loads((root / "out/lock-farm.json").read_text())["packages"]
-            self.assertEqual(f"{mirror}/sets/{identifier}/packages/{farm_id}", fragment["repository"])
-            self.assertEqual(digest, fragment["catalogue_sha256"])
-            self.assertEqual(hashlib.sha256(b"public key").hexdigest(), fragment["key_sha256"])
-            documents[f"{mirror}/sets/{identifier}/packages/index.json"] = index
-            repository2 = self.repository(root / "second", b"another catalogue")
-            lines = pin_mirror.publish_farm(lock, repository2, {}, root / "out2", self.session(), fake, documents.get, key)
-            self.assertEqual(["- pruned farm " + "2" * 16], [line for line in lines if "pruned" in line])
-            self.assertNotIn(pin_mirror.key_of(identifier, f"packages/{'2' * 16}/All/x.pkg"), fake.objects)
-            self.assertIn(pin_mirror.key_of(identifier, f"packages/{'3' * 16}/All/x.pkg"), fake.objects)
-            self.assertTrue(all(key.startswith(pin_mirror.SETS + "/") for _, key in fake.log))
+    def fetch(self, url: str):
+        """A public read of the mirror, served from the fake bucket."""
+        return self.fake.objects.get(url.replace(self.mirror, pinset.PREFIX, 1), (None, None))[0]
+
+    def reader(self, url: str):
+        data = self.fetch(url)
+        return json.loads(data) if data else None
+
+    def farm_run(self, name: str, status: str, hours: int, lock=None) -> tuple[str, list[str]]:
+        lock = lock or self.lock
+        repository = self.repository(self.root / name, name.encode())
+        record = {"status": status, "freebsd_base_set": lock["freebsd_base"]["set"], "built_at": "2026-12-18T20:00:00Z",
+                  "ports_commit": "a" * 40, "failed": [] if status == "complete" else ["devel/meson"]}
+        records = pin_mirror.farm_records(lock, repository, record, self.key, self.start + timedelta(hours=hours), self.fetch,
+                                          self.public)
+        pin_mirror.write_records(records, self.root / name / "records")
+        lines = pin_mirror.publish_farm(lock, repository, self.root / name / "records", self.root / name / "out", self.session(),
+                                        self.fake, self.reader, self.fetch, self.public)
+        return hashlib.sha256(name.encode()).hexdigest()[:16], lines
+
+    def object_key(self, path: str, identifier: str | None = None) -> str:
+        return pin_mirror.key_of(identifier or self.set, f"packages/{path}")
+
+    def test_a_partial_run_is_resumed_from_and_only_a_complete_one_becomes_current(self):
+        first, _ = self.farm_run("partial", "partial", 0)
+        with self.assertRaisesRegex(ValueError, "has no farm yet"):
+            farm.current(self.lock, self.start, self.fetch, self.public)
+        latest = farm.latest_run(self.lock, self.fetch, self.public)
+        self.assertEqual((first, "partial", 1), (latest["farm"], latest["status"], latest["sequence"]))
+        self.assertFalse((self.root / "partial/out/lock-farm.json").exists())
+        second, lines = self.farm_run("complete", "complete", 2)
+        chosen = farm.current(self.lock, self.start + timedelta(days=1), self.fetch, self.public)
+        self.assertEqual(f"{self.mirror}/sets/{self.set}/packages/{second}", chosen["repository"])
+        self.assertEqual((2, hashlib.sha256(b"complete").hexdigest()), (chosen["sequence"], chosen["catalogue_sha256"]))
+        self.assertEqual({"packages": {"farm": "current", "key_sha256": farm.key_sha256()}},
+                         json.loads((self.root / "complete/out/lock-farm.json").read_text()))
+        # Both runs keep their timestamped, signed record; the history lists them newest first.
+        history = farm.latest_run(self.lock, self.fetch, self.public)["history"]
+        self.assertEqual(["runs/20261218T220000Z.json", "runs/20261218T200000Z.json"], history)
+        for name in history:
+            self.assertIn(self.object_key(name), self.fake.objects)
+            self.assertIn(self.object_key(name + ".sig"), self.fake.objects)
+        # The repository is written before its records, the records before the pointers.
+        written = [key for action, key in self.fake.log if action == "put-object"]
+        self.assertLess(written.index(self.object_key(f"{second}/packagesite.pkg")), written.index(self.object_key(f"{second}/farm.json")))
+        self.assertLess(written.index(self.object_key(history[0])), written.index(self.object_key("current.json")))
+        self.assertTrue(all(key.startswith(pin_mirror.SETS + "/") for _, key in self.fake.log))
+        with self.assertRaisesRegex(ValueError, "expired"):
+            farm.current(self.lock, self.start + timedelta(days=30), self.fetch, self.public)
+
+    def test_a_changed_or_unsigned_record_is_refused(self):
+        self.farm_run("complete", "complete", 0)
+        data, metadata = self.fake.objects[self.object_key("current.json")]
+        self.fake.objects[self.object_key("current.json")] = (data.replace(b'"sequence": 1', b'"sequence": 9'), metadata)
+        with self.assertRaisesRegex(ValueError, "does not verify"):
+            farm.current(self.lock, self.start, self.fetch, self.public)
+        self.fake.objects[self.object_key("current.json")] = (data, metadata)
+        del self.fake.objects[self.object_key("current.json.sig")]
+        with self.assertRaisesRegex(ValueError, "has no signature"):
+            farm.current(self.lock, self.start, self.fetch, self.public)
+        other_private, _ = trust_fixtures.pkg_key_files(b"someone else")
+        forged = farm.signed(json.loads(data), trust.PkgKey(other_private))[1]
+        self.fake.objects[self.object_key("current.json.sig")] = (forged, {})
+        with self.assertRaisesRegex(ValueError, "does not verify"):
+            farm.current(self.lock, self.start, self.fetch, self.public)
+        # A lock that names another farm key takes nothing from this farm.
+        self.fake.objects[self.object_key("current.json.sig")] = (farm.signed(json.loads(data), self.key)[1], {})
+        with self.assertRaisesRegex(ValueError, "another key"):
+            farm.current({**self.lock, "packages": {"farm": "current", "key_sha256": "0" * 64}}, self.start, self.fetch, self.public)
+
+    def test_records_signed_before_another_run_moved_the_pointers_are_not_published(self):
+        repository = self.repository(self.root / "late", b"late")
+        record = {"status": "complete", "freebsd_base_set": self.set, "built_at": "2026-12-18T20:00:00Z", "ports_commit": "a" * 40}
+        records = pin_mirror.farm_records(self.lock, repository, record, self.key, self.start, self.fetch, self.public)
+        pin_mirror.write_records(records, self.root / "late/records")
+        self.farm_run("meanwhile", "complete", 1)
+        with self.assertRaisesRegex(ValueError, "moved to sequence 1"):
+            pin_mirror.publish_farm(self.lock, repository, self.root / "late/records", self.root / "late/out", self.session(),
+                                    self.fake, self.reader, self.fetch, self.public)
+        self.assertEqual(1, farm.current(self.lock, self.start, self.fetch, self.public)["sequence"])
+
+    def test_the_newest_farms_and_the_current_one_are_kept(self):
+        current, _ = self.farm_run("a", "complete", 0)
+        for hours, name in enumerate(("b", "c", "d", "e"), start=1):
+            self.farm_run(name, "partial", hours)
+        index = json.loads(self.fake.objects[pin_mirror.farm_index_key(self.set)][0])["farms"]
+        newest = [hashlib.sha256(name.encode()).hexdigest()[:16] for name in ("e", "d", "c")]
+        self.assertEqual([*newest, current], index)
+        dropped = hashlib.sha256(b"b").hexdigest()[:16]
+        self.assertNotIn(self.object_key(f"{dropped}/packagesite.pkg"), self.fake.objects)
+        self.assertNotIn(self.object_key(f"{dropped}/farm.json.sig"), self.fake.objects)
+        self.assertIn(self.object_key(f"{current}/packagesite.pkg"), self.fake.objects)
+
+    def test_a_builder_of_a_new_set_takes_its_tools_from_the_newest_farm_of_an_older_set(self):
+        older, _ = self.farm_run("older", "complete", 0)
+        newer = json.loads(json.dumps(self.lock))
+        newer["freebsd_base"]["set"] = str(int(self.set) + 1)
+        self.fake.objects[f"{pinset.PREFIX}/index.json"] = (json.dumps({"sets": [newer["freebsd_base"]["set"], self.set]}).encode(), {})
+        chosen = farm.host_repository(newer, self.start, self.fetch, self.public)
+        self.assertEqual(f"{self.mirror}/sets/{self.set}/packages/{older}", chosen["repository"])
+        with self.assertRaisesRegex(ValueError, "no valid farm"):
+            farm.host_repository(newer, self.start + timedelta(days=30), self.fetch, self.public)
+        # Builds never take a farm of another set.
+        with self.assertRaisesRegex(ValueError, "has no farm yet"):
+            farm.current(newer, self.start, self.fetch, self.public)
+
+    def test_a_lock_that_does_not_follow_the_farm_keeps_its_repository(self):
+        plain = {**self.lock, "packages": {"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/latest"}}
+        self.assertIs(plain["packages"], farm.effective(plain))
+        recorded = {"farm": "1" * 16, "key_sha256": farm.key_sha256(), "repository": "x"}
+        self.assertEqual(recorded, farm.effective(self.lock, recorded))
+        with self.assertRaisesRegex(ValueError, "farm key"):
+            farm.effective(self.lock, {**recorded, "key_sha256": "0" * 64})
 
     def test_a_repository_with_a_strange_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -422,17 +511,22 @@ class FarmPublicationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pin_mirror.farm_files(repository)
 
-    def test_a_pruned_set_takes_its_farms_with_it(self):
+    def test_a_pruned_set_takes_its_farms_and_records_with_it(self):
         lock = json.loads(json.dumps(LOCK))
         mirror = lock["freebsd_base"]["mirror"]
         fake = FakeR2()
-        documents = {f"{mirror}/sets/20261101000000/packages/index.json": {"farms": ["a" * 16]},
-                     f"{mirror}/sets/20261101000000/packages/{'a' * 16}/farm.json": {"files": [{"path": "All/x.pkg"}]}}
-        for key in ("packages/index.json", f"packages/{'a' * 16}/farm.json", f"packages/{'a' * 16}/All/x.pkg"):
-            fake.objects[pin_mirror.key_of("20261101000000", key)] = (b"x", {})
-        self.assertEqual(["a" * 16], pin_mirror.farm_ids(lock["freebsd_base"], "20261101000000", documents.get))
-        pin_mirror.delete_farm(lock["freebsd_base"], "20261101000000", "a" * 16, self.session(), fake, documents.get)
-        self.assertEqual([pin_mirror.key_of("20261101000000", "packages/index.json")], list(fake.objects))
+        old = "20261101000000"
+        documents = {f"{mirror}/sets/{old}/packages/index.json": {"farms": ["a" * 16]},
+                     f"{mirror}/sets/{old}/packages/{'a' * 16}/farm.json": {"files": [{"path": "All/x.pkg"}]},
+                     f"{mirror}/sets/{old}/packages/latest-run.json": {"history": ["runs/20261101T000000Z.json", "../x"]}}
+        for key in ("packages/index.json", f"packages/{'a' * 16}/farm.json", f"packages/{'a' * 16}/farm.json.sig",
+                    f"packages/{'a' * 16}/All/x.pkg", "packages/runs/20261101T000000Z.json", "packages/runs/20261101T000000Z.json.sig",
+                    "packages/latest-run.json", "packages/latest-run.json.sig", "packages/current.json", "packages/current.json.sig"):
+            fake.objects[pin_mirror.key_of(old, key)] = (b"x", {})
+        self.assertEqual(["a" * 16], pin_mirror.farm_ids(lock["freebsd_base"], old, documents.get))
+        pin_mirror.delete_farm(lock["freebsd_base"], old, "a" * 16, self.session(), fake, documents.get)
+        pin_mirror.delete_farm_records(lock["freebsd_base"], old, self.session(), fake, documents.get)
+        self.assertEqual([pin_mirror.key_of(old, "packages/index.json")], list(fake.objects))
 
 
 def verdict_of(case, entries, archive, held):

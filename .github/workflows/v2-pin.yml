@@ -192,6 +192,8 @@ jobs:
       FREESENSE_VM_CPUS: '10'
       FREESENSE_VM_MEMORY_MB: '20480'
       FREESENSE_VM_TIMEOUT: '41400'
+    outputs:
+      status: ${{ steps.result.outputs.status }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -228,11 +230,26 @@ jobs:
           CLEAN: ${{ inputs.clean }}
         run: |
           set -euo pipefail
-          # farm-keep holds what earlier runs built on this base set, also when they failed: a new run continues from it.
-          options=(--work "${FREESENSE2_HOME}/farm" --keep "${FREESENSE2_HOME}/farm-keep")
+          # The run continues from the newest signed run of this base set in the mirror (latest-run.json), also a failed one.
+          options=(--work "${FREESENSE2_HOME}/farm")
           if [[ "${CLEAN}" == true ]]; then options+=(--clean); fi
           python3 -B repos/freesense-os-base/scripts/ci/runner.py watch -- repos/freesense-os-base/build/farm-build build "${options[@]}"
+      # complete, partial (poudriere failed after building something: it is signed and published so the next run continues
+      # from it; a build never takes it) or none.
+      - name: Result of the farm run
+        id: result
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          record="${FREESENSE2_HOME:-/nonexistent}/farm/out/farm-record.json"
+          status=none
+          if [[ -f "${record}" ]]; then
+            status=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"])' "${record}")
+          fi
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          echo "farm run: ${status}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: (success() || failure()) && steps.result.outputs.status != 'none'
         with:
           name: farm-unsigned
           path: |
@@ -263,7 +280,7 @@ jobs:
   # accepts main only. It runs nothing but checkout, the artifact actions and build/sign-repo (scripts/ci/signing.md).
   sign-farm:
     needs: [check, seed, farm]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && !cancelled() && (needs.farm.outputs.status == 'complete' || needs.farm.outputs.status == 'partial')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: packages-${{ inputs.line }}
@@ -300,7 +317,9 @@ jobs:
           python3 -B scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
           echo "FREESENSE_FARM_KEY=$(python3 -B build/line.py get farm.pub_key_path)" >> "${GITHUB_ENV}"
           echo "FREESENSE_IMAGE_CACHE=${RUNNER_TEMP}/freesense-images" >> "${GITHUB_ENV}"
-      - name: Sign the farm and verify it with the public key
+      # The repository is signed for pkg (checked by pkg in every build VM), the records (farm.json, the run record,
+      # latest-run.json, current.json) with detached Ed25519 signatures that the build host checks with openssl.
+      - name: Sign the farm and its records, verify both with the public key
         id: sign
         env:
           FARM_KEY_B64: ${{ secrets.FREESENSE_2_FARM_SIGNING_KEY_B64 }}
@@ -309,10 +328,12 @@ jobs:
           umask 077
           key="${RUNNER_TEMP}/farm.key"
           printf '%s' "${FARM_KEY_B64}" | base64 --decode > "${key}"
-          unset FARM_KEY_B64
           test -s "${key}"
           build/sign-repo "${PWD}/farm-input/farm" "${key}" "${PWD}/${FREESENSE_FARM_KEY}"
           shred -u "${key}"
+          python3 -B scripts/ci/pin_mirror.py records --work "${RUNNER_TEMP}/pin" --repository farm-input/farm \
+            --record farm-input/farm-record.json --output farm-input/records
+          unset FARM_KEY_B64
           echo "catalogue_sha256=$(sha256sum farm-input/farm/packagesite.pkg | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -355,12 +376,15 @@ jobs:
           if [[ -n "${IMAGE_FRAGMENT}" ]]; then printf '%s\n' "${IMAGE_FRAGMENT}" > proposal/lock-image.json; fi
           python3 -B scripts/ci/pin_mirror.py apply --work "${RUNNER_TEMP}/pin" --proposal proposal
           test "$(sha256sum farm-input/farm/packagesite.pkg | cut -d' ' -f1)" = "${SIGNED}"
-          python3 -B scripts/ci/pin_mirror.py farm --work "${RUNNER_TEMP}/pin" --repository farm-input/farm --record farm-input/farm-record.json --output farm-fragment
-          echo "fragment=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' farm-fragment/lock-farm.json)" >> "${GITHUB_OUTPUT}"
+          python3 -B scripts/ci/pin_mirror.py farm --work "${RUNNER_TEMP}/pin" --repository farm-input/farm --records farm-input/records --output farm-fragment
+          # Only a complete farm moves current.json and proposes that the lock follows it.
+          if [[ -f farm-fragment/lock-farm.json ]]; then
+            echo "fragment=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' farm-fragment/lock-farm.json)" >> "${GITHUB_OUTPUT}"
+          fi
 
   propose:
     needs: [check, mirror, seed, farm, publish-farm]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && (needs.check.outputs.newer == 'true' || inputs.ports_only) && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped') && (needs.seed.result == 'success' || needs.seed.result == 'skipped') && (needs.publish-farm.result == 'success' || needs.publish-farm.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && (needs.check.outputs.newer == 'true' || inputs.ports_only) && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped') && (needs.seed.result == 'success' || needs.seed.result == 'skipped') && (needs.publish-farm.result == 'success' || needs.publish-farm.result == 'skipped') && needs.farm.result != 'failure'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
