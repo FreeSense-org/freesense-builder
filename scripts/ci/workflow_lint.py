@@ -21,7 +21,9 @@ usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
 The exceptions to "no secrets, no environment" are the `sign` job of v2-build.yml (environment signing-2.0 and the secret
 of the 2.0 repository key) and the `sign-farm` job of v2-pin.yml (environment packages-2.0 and the farm key), on main only;
-the publishers, and in v2-pin.yml the jobs mirror, seed and publish-farm, name publish-2.0 and the OIDC token.
+the publishers, and in v2-pin.yml the jobs mirror, seed and publish-farm, name publish-2.0 and the OIDC token. The farm job
+of v2-pin.yml names stage-2.0 and the OIDC token and no secret: on the self-hosted runner it may only stage packages
+(broker role v2-farm-stager, build/stage.py).
 
 The self-hosted runner also builds 1.x. Only the jobs base, packages, image and cloud of v2-build.yml and farm of
 v2-pin.yml may use it, and only when the workflow can be started by workflow_dispatch alone, each job is limited to a
@@ -352,6 +354,7 @@ def promote_exception(lines: list[str]) -> tuple[set[int], list[str]]:
 PIN_JOBS = ["check", "mirror", "seed", "gate-farm", "farm", "sign-farm", "publish-farm", "propose", "image_test"]
 # The jobs of v2-pin.yml that hold the mirror credential, and the actions each may use.
 PIN_PUBLISHERS = {"mirror": ("actions/checkout@",), "seed": PUBLISH_ACTIONS, "publish-farm": PUBLISH_ACTIONS}
+STAGE_ENVIRONMENT = "    environment: stage-${{ inputs.line }}"
 
 
 def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
@@ -385,6 +388,20 @@ def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
                 problems.append(f"the {name} job uses only {' and '.join(a.rstrip('@') for a in actions)}, not {action[1]}")
             if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
                 problems.append(f"the {name} job has no other write permission")
+    # The farm job stages packages on the self-hosted runner: its own environment (main only, no secret) and the token.
+    job = job_range(lines, "farm")
+    body = [lines[number].rstrip() for number in job]
+    environment = [number for number in job if lines[number].rstrip() == STAGE_ENVIRONMENT]
+    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+    if environment or token:
+        if len(environment) != 1 or len(token) != 1 or "      contents: read" not in body:
+            problems.append("the farm job names its stage environment once, its token once and contents: read")
+        elif any(re.match(r"^\s+[a-z-]+\s*:\s*write", line) and line != PUBLISH_TOKEN for line in body):
+            problems.append("the farm job has no other write permission")
+        elif any("secrets." in line for line in body):
+            problems.append("the farm job uses no secret")
+        else:
+            allowed |= {environment[0], token[0]}
     text = chr(10).join(lines)
     if (text.count("pin_mirror.py mirror") != 1 or text.count("pin_mirror.py farm") != 1
             or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|" + re.escape(BUILD_WORKFLOW[:-4]), text)):
@@ -560,7 +577,8 @@ def lines_problems() -> list[str]:
                                      ("signing.key_secret", entry.data["signing"]["key_secret"], KEY_SECRET),
                                      ("workspace.build_checkout", entry.workspace.build_checkout, FIRST["workspace"]["build_checkout"]),
                                      ("signing.environment", entry.data["signing"]["environment"], f"signing-{entry.name}"),
-                                     ("publish.environment", entry.data["publish"]["environment"], f"publish-{entry.name}")):
+                                     ("publish.environment", entry.data["publish"]["environment"], f"publish-{entry.name}"),
+                                     ("farm.stage_environment", entry.data["farm"]["stage_environment"], f"stage-{entry.name}")):
             if value != wanted:
                 found.append(f"line {entry.name}: {label} is {value!r}, the shared workflows need {wanted!r}")
     return found

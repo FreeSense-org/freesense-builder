@@ -31,7 +31,8 @@
 			"optional": "v2-optional-writer",
 			"system": "v2-system-writer",
 			"promote": "v2-promote-writer",
-			"mirror": "v2-mirror-writer"
+			"mirror": "v2-mirror-writer",
+			"stage": "v2-farm-stager"
 		}
 	},
 	"signing": {
@@ -47,7 +48,8 @@
 		"key_secret": "FREESENSE_2_FARM_SIGNING_KEY_B64",
 		"pub_key_path": "keys/freesense-2.0-farm.pub",
 		"keep": 3,
-		"current_valid_days": 21
+		"current_valid_days": 21,
+		"stage_environment": "stage-2.0"
 	},
 	"publish": {"environment": "publish-2.0"},
 	"schemas": {

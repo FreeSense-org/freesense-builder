@@ -64,6 +64,11 @@ class FakeR2:
     def __call__(self, arguments, environment):
         option = lambda name: arguments[arguments.index(name) + 1]
         action = arguments[1]
+        if action == "list-objects-v2":
+            below = option("--prefix")
+            self.log.append((action, below))
+            found = [{"Key": name} for name in sorted(self.objects) if name.startswith(below)]
+            return 0, json.dumps({"Contents": found}) if found else ""
         keys = [item["Key"] for item in json.loads(option("--delete"))["Objects"]] if action == "delete-objects" else [option("--key")]
         key = keys[0]
         self.log += [(action, name) for name in keys]
@@ -414,7 +419,11 @@ class FarmPublicationTests(unittest.TestCase):
         return pin_mirror.key_of(identifier or self.set, f"packages/{path}")
 
     def test_a_partial_run_is_resumed_from_and_only_a_complete_one_becomes_current(self):
+        staged = f"{pin_mirror.STAGING}/{self.set}/{'e' * 64}/meson-1.12.1.pkg"
+        other_set = f"{pin_mirror.STAGING}/20261206000000/{'e' * 64}/meson-1.12.1.pkg"
+        self.fake.objects[staged] = self.fake.objects[other_set] = (b"staged", {})
         first, _ = self.farm_run("partial", "partial", 0)
+        self.assertIn(staged, self.fake.objects)
         with self.assertRaisesRegex(ValueError, "has no farm yet"):
             farm.current(self.lock, self.start, self.fetch, self.public)
         latest = farm.latest_run(self.lock, self.fetch, self.public)
@@ -436,7 +445,11 @@ class FarmPublicationTests(unittest.TestCase):
         written = [key for action, key in self.fake.log if action == "put-object"]
         self.assertLess(written.index(self.object_key(f"{second}/packagesite.pkg")), written.index(self.object_key(f"{second}/farm.json")))
         self.assertLess(written.index(self.object_key(history[0])), written.index(self.object_key("current.json")))
-        self.assertTrue(all(key.startswith(pin_mirror.SETS + "/") for _, key in self.fake.log))
+        self.assertTrue(all(key.startswith((pin_mirror.SETS + "/", f"{pin_mirror.STAGING}/{self.set}/")) for _, key in self.fake.log))
+        # A complete farm holds everything staged for its set; the staging of other sets stays.
+        self.assertNotIn(staged, self.fake.objects)
+        self.assertIn(other_set, self.fake.objects)
+        self.assertIn(f"- cleared 1 staged packages of set {self.set}", lines)
         with self.assertRaisesRegex(ValueError, "expired"):
             farm.current(self.lock, self.start + timedelta(days=30), self.fetch, self.public)
 
@@ -526,7 +539,11 @@ class FarmPublicationTests(unittest.TestCase):
         self.assertEqual(["a" * 16], pin_mirror.farm_ids(lock["freebsd_base"], old, documents.get))
         pin_mirror.delete_farm(lock["freebsd_base"], old, "a" * 16, self.session(), fake, documents.get)
         pin_mirror.delete_farm_records(lock["freebsd_base"], old, self.session(), fake, documents.get)
+        fake.objects[f"{pin_mirror.STAGING}/{old}/{'f' * 64}/x-1.pkg"] = (b"x", {})
+        self.assertEqual(1, pin_mirror.clear_staging(old, self.session(), fake))
         self.assertEqual([pin_mirror.key_of(old, "packages/index.json")], list(fake.objects))
+        with self.assertRaises(ValueError):
+            pin_mirror.clear_staging("../sets", self.session(), fake)
 
 
 def verdict_of(case, entries, archive, held):
@@ -561,7 +578,12 @@ class WorkflowTests(unittest.TestCase):
                      WORKFLOW.replace("      - name: Upload the farm once, prune the older farms of the set\n",
                                       "      - uses: actions/upload-artifact@x\n      - name: Upload the farm once, prune the older farms of the set\n"),
                      WORKFLOW.replace("pin_mirror.py farm --work", "pin_mirror.py mirror --work"),
-                     WORKFLOW.replace("python3 -B repos/freesense-os-base/scripts/ci/runner.py clean", "true")]
+                     WORKFLOW.replace("python3 -B repos/freesense-os-base/scripts/ci/runner.py clean", "true"),
+                     # The farm job stages with its own environment and the token only: no secret, no other write.
+                     WORKFLOW.replace("    environment: stage-${{ inputs.line }}\n", "    environment: publish-${{ inputs.line }}\n"),
+                     WORKFLOW.replace("      FREESENSE_FARM_STAGE: 'true'\n", "      FREESENSE_FARM_STAGE: 'true'\n      KEY: ${{ secrets.FREESENSE_2_FARM_SIGNING_KEY_B64 }}\n"),
+                     WORKFLOW.replace("    environment: stage-${{ inputs.line }}\n    permissions:\n      contents: read\n",
+                                      "    environment: stage-${{ inputs.line }}\n    permissions:\n      contents: write\n")]
         for text in mutations:
             self.assertTrue(workflow_lint.lint(text, pin=True), text[-200:])
 

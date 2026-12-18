@@ -4,14 +4,40 @@
 # IN holds base/ (the pinned base set, the jail's world), previous/ (the packages of the locked farm, given to poudriere so
 # that only what changed is built again), make.conf and list (farm.json). OUT receives farm/ (the unsigned repository) and
 # logs/ (the logs of failed ports). Distfiles are fetched by the ports framework and checked against the pinned distinfo.
+# With FREESENSE_STAGE (a virtio port), every package poudriere builds is written there as soon as it is done, as
+# "FSSTAGE1 <sha256> <size> <name>" and its bytes (build/stage.py), so a run that stops keeps what it built.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 set -eu
 in=$1 url=$2 commit=$3 jobs=$4 out=$5
 farm=/work/farm
 data=/work/poudriere/data
 packages=$data/packages/farm-farm
+logs=$data/logs/bulk/farm-farm/latest
+stage=${FREESENSE_STAGE:-}
 say() {
 	echo "build/farm: $* ($(date -u +%H:%M:%S))"
+}
+# Send the packages poudriere reported built since the last call (.poudriere.ports.built: origin, package, time).
+send_built() {
+	[ -f "$logs/.poudriere.ports.built" ] || return 0
+	awk '{print $2}' "$logs/.poudriere.ports.built" | while read -r name; do
+		file=$packages/All/$name.pkg
+		if [ ! -f "$file" ] || grep -qxF "$name" /work/stage.sent; then
+			continue
+		fi
+		sum=$(sha256 -q "$file")
+		size=$(stat -f %z "$file")
+		if { printf 'FSSTAGE1 %s %s %s\n' "$sum" "$size" "$name.pkg" && cat "$file"; } >> "$stage"; then
+			echo "$name" >> /work/stage.sent
+		fi
+	done
+}
+stager() {
+	while [ ! -f /work/stage.stop ]; do
+		send_built || :
+		sleep 15
+	done
+	send_built || :
 }
 
 say "jail from $(find "$in/base" -name '*.pkg' | wc -l | tr -d ' ') base packages"
@@ -77,9 +103,21 @@ say "$given packages given to poudriere (locked farm and earlier runs); $(wc -l 
 # Packages that nothing on the list needs any more go first; poudriere decides what to build again.
 poudriere pkgclean -j farm -p farm -f "$in/list" -y > /dev/null 2>&1 || :
 
+staging=
+if [ -n "$stage" ] && [ -c "$stage" ]; then
+	rm -f /work/stage.stop
+	: > /work/stage.sent
+	stager &
+	staging=$!
+	say "every package built is staged as soon as it is done"
+fi
 status=0
 poudriere bulk -j farm -p farm -f "$in/list" || status=$?
-logs=$data/logs/bulk/farm-farm/latest
+if [ -n "$staging" ]; then
+	touch /work/stage.stop
+	wait "$staging" || :
+	say "$(wc -l < /work/stage.sent | tr -d ' ') packages staged"
+fi
 if [ -d "$logs/logs/errors" ]; then
 	cp "$logs"/logs/errors/*.log "$out/logs/" 2>/dev/null || :
 fi

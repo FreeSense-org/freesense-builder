@@ -9,13 +9,16 @@ build  build every port of farm.json with poudriere in a throwaway VM from the p
        (latest-run.json, complete or partial, signature verified) are given to poudriere first, so only what changed or
        failed is built again (--clean builds everything). The unsigned repository, its record and the logs land in
        <work>/out, also when poudriere failed (record status partial, exit 1): build/sign-repo signs it with the farm key
-       and scripts/ci/pin_mirror.py publishes it, so a fixed run continues where this one stopped.
+       and scripts/ci/pin_mirror.py publishes it, so a fixed run continues where this one stopped. In the farm job
+       (FREESENSE_FARM_STAGE=true) every package is also staged in R2 the moment it is built, and the newest staged
+       package of each name is given to poudriere too, so even a cancelled or crashed run loses nothing (build/stage.py).
        Needs Linux with KVM and QEMU, like build/build.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +35,7 @@ import farm  # noqa: E402
 import packages  # noqa: E402
 import pinset  # noqa: E402
 import source  # noqa: E402
+import stage  # noqa: E402
 import stages  # noqa: E402
 import vm  # noqa: E402
 
@@ -123,6 +127,7 @@ def guest_body(lock: dict, jobs: int) -> str:
     return "\n".join([
         "kldload -n virtio_console 2>/dev/null || :",
         f"sleep 1; [ ! -c /dev/vtcon/{vm.LIVE_PORT} ] || export FREESENSE_LIVE_LOG=/dev/vtcon/{vm.LIVE_PORT}",
+        f"[ ! -c /dev/vtcon/{vm.STAGE_PORT} ] || export FREESENSE_STAGE=/dev/vtcon/{vm.STAGE_PORT}",
         "rm -rf /work/in /work/out && mkdir -p /work/in /work/out",
         "tar -xf \"$(disk fsin)\" -C /work/in",
         "status=0",
@@ -170,11 +175,26 @@ def build(work: Path, clean: bool) -> None:
     reused, run = ([], None) if clean else resumed_packages(lock, work / "download")
     for path in reused:
         os.link(path, given / "previous" / path.name)
+    store = stage.Store(stage.session()) if stage.enabled() else None
+    if store:
+        # Staging only adds safety: without its credential the run builds as before, and says so.
+        try:
+            store.session.credentials()
+            if not clean:
+                have = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in reused}
+                for path in stage.restore(store, lock, work / "download/staged", have, source.fetch_file):
+                    (given / "previous" / path.name).unlink(missing_ok=True)
+                    os.link(path, given / "previous" / path.name)
+        except (OSError, ValueError) as error:
+            print(f"  stage: staging is off for this run ({error})", flush=True)
+            store = None
     shutil.copyfile(BUILD / "guest/farm.sh", given / "farm.sh")
     (given / "make.conf").write_text(farm.make_conf(ports, lock), encoding="utf-8", newline="\n")
     (given / "list").write_text(farm.bulk_list(ports), encoding="utf-8", newline="\n")
     resumed = f"run {run['run']} ({run['status']}, sequence {run['sequence']})" if run else "no earlier run of this base set"
-    print(f"  farm: {len(ports['origins'])} ports, {len(reused)} packages of {resumed} given to poudriere", flush=True)
+    given_count = sum(1 for _ in (given / "previous").iterdir())
+    print(f"  farm: {len(ports['origins'])} ports, {given_count} packages given to poudriere ({len(reused)} of {resumed},"
+          f" the rest staged)", flush=True)
     image = vm.image(lock, work / "images")
     host = [*lock["build_host"]["packages"], *farm.FARM_HOST]
     # The VM's own tools (poudriere, git...) come from the farm builds use, or FreeBSD's catalogue before the first farm.
@@ -185,14 +205,18 @@ def build(work: Path, clean: bool) -> None:
         outgoing = vm.sparse(directory / "out.raw", 40)
         cpus, _ = vm.size()
         body = guest_body(lock, cpus)
+        stager = stage.Stager(store, lock["freebsd_base"]["set"], work) if store else None
         try:
             vm.boot(directory, image, {"fsin": (incoming, True), "fsout": (outgoing, False)},
                     lambda nonce: vm.guest_script(nonce, packages.repository_conf(host_repository), host, True, body,
                                                   packages.farm_key(lock) if host_repository.get("key_sha256") else ""),
-                    WORK_GIB, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 11 * 3600), live=work / vm.LIVE)
+                    WORK_GIB, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 11 * 3600), live=work / vm.LIVE,
+                    stage=stager.stream if stager else None)
         except (ValueError, subprocess.CalledProcessError) as error:
             failure = error
         finally:
+            if stager:
+                stager.finish()
             if outgoing.is_file() and outgoing.stat().st_size:
                 try:
                     collect(outgoing, work / "out")

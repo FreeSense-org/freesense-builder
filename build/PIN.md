@@ -43,6 +43,7 @@ sets/<set>/packages/runs/<UTC>.json  the record of each farm run (same content),
 sets/<set>/packages/latest-run.json  the newest run of the set, any status: where the next farm run continues
 sets/<set>/packages/current.json     the newest complete farm: what builds take (expires after farm.current_valid_days)
 (every .json of a farm but index.json has a .sig beside it: base64 Ed25519 by the farm key over exactly its bytes)
+staging/<set>/<sha256>/<name>.pkg      each package a farm run built, the moment it was built (unsigned; next runs only)
 builder-image/<sha256>/<file>.qcow2.xz
 ```
 
@@ -115,6 +116,12 @@ it was a package). The farm is built with poudriere on exactly the pinned base, 
   where the failed run stopped. A partial run never becomes `current.json`. `publish-farm` uploads a run once, then its
   records, then the pointers, and prunes the older farms of the set (`farm.keep` of line.json; never the current one).
   Pruning a whole set deletes its farms and records too.
+- Nothing built is lost, also when a run is cancelled, times out or the runner crashes: the farm VM writes each package
+  poudriere finishes to a virtio port, and the farm job checks its size and sha256 and puts it to `staging/<set>/` within
+  seconds (`build/stage.py`; broker role `v2-farm-stager`, environment `stage-2.0`, add and list below `staging/` only,
+  no secret). The next run gives poudriere, per package name, the newest staged package as well (checked against the
+  sha256 in its name), and poudriere decides whether it is still current. Staged packages are never installed by a build:
+  only a catalogue signed by the farm key is. A complete farm clears the staging of its set; pruning a set clears it too.
 - While a new base set has no farm yet (the pin run that seeds its builder image), the builder's own tools come from the
   newest valid farm of an older kept set (`farm.host_repository`); builds of the new set wait for its own farm.
 - Adding a dependency to a 2.0 source means: `build/farm-build list --write`, commit farm.json, run `v2-pin.yml

@@ -184,6 +184,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && needs.gate-farm.result == 'success'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 720
+    # Each package is staged in R2 the moment poudriere builds it (build/stage.py), so a run that fails, is cancelled or
+    # crashes keeps it: broker role v2-farm-stager, add and list below staging/ only. No secret; the environment accepts
+    # main only. Nothing a build installs reads staging/.
+    environment: stage-${{ inputs.line }}
+    permissions:
+      contents: read
+      id-token: write
     # One 2.0 virtual machine on the runner at a time: the builds share this group.
     concurrency:
       group: freesense-build
@@ -192,6 +199,7 @@ jobs:
       FREESENSE_VM_CPUS: '10'
       FREESENSE_VM_MEMORY_MB: '20480'
       FREESENSE_VM_TIMEOUT: '41400'
+      FREESENSE_FARM_STAGE: 'true'
     outputs:
       status: ${{ steps.result.outputs.status }}
     steps:

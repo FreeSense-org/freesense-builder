@@ -64,6 +64,7 @@ ROLE = LINE.role("mirror")
 BUCKET = LINE.data["r2"]["bucket_pkg"]
 KEY_PREFIX = LINE.data["r2"]["pin_prefix"].split("/")[0]
 SETS = f"{pinset.PREFIX}/sets"
+STAGING = f"{pinset.PREFIX}/staging"
 ATTEMPTS = 4
 GITHUB = "https://api.github.com/repos/freebsd/freebsd-src"
 PORTS_GITHUB = "https://api.github.com/repos/freebsd/freebsd-ports"
@@ -220,6 +221,27 @@ def delete(key: str, session: PinSession, run=publish.aws) -> None:
         raise ValueError(f"deleting {key} failed: {text.strip()[-300:]}")
 
 
+def clear_staging(identifier: str, session: PinSession, run=publish.aws) -> int:
+    """Delete the staged packages of a base set (build/stage.py): after its farm is complete, or with the set."""
+    if not re.fullmatch(r"[0-9]{14}", identifier):
+        raise ValueError(f"unexpected base set {identifier!r}")
+    below = f"{STAGING}/{identifier}/"
+    status, text = run(["s3api", "list-objects-v2", "--bucket", BUCKET, "--prefix", below, "--endpoint-url", publish.ENDPOINT],
+                       session.credentials())
+    if status:
+        raise ValueError(f"listing {below} failed: {text.strip()[-300:]}")
+    keys = [item["Key"] for item in (json.loads(text) if text.strip() else {}).get("Contents") or []]
+    if any(not key.startswith(below) or ".." in key for key in keys):
+        raise ValueError(f"the listing of {below} names another key")
+    for start in range(0, len(keys), 1000):
+        batch = {"Objects": [{"Key": key} for key in keys[start:start + 1000]], "Quiet": True}
+        status, text = run(["s3api", "delete-objects", "--bucket", BUCKET, "--delete", json.dumps(batch), "--endpoint-url",
+                            publish.ENDPOINT], session.credentials())
+        if status:
+            raise ValueError(f"deleting below {below} failed: {text.strip()[-300:]}")
+    return len(keys)
+
+
 def publish_set(identifier: str, files: list, description: dict, session: PinSession, run=publish.aws) -> None:
     """The set's files first, pin.json last: a set without pin.json did not finish and is never read."""
     for path, file, digest in files:
@@ -269,6 +291,7 @@ def renew(lock: dict, archive: Path, entries: list[dict], fingerprint: str, work
         for identifier in farms:
             delete_farm(entry, old, identifier, session, run, reader)
         delete_farm_records(entry, old, session, run, reader)
+        clear_staging(old, session, run)
         if farms:
             delete(key_of(old, "packages/index.json"), session, run)
         for item in old_description["files"]:
@@ -504,6 +527,8 @@ def publish_farm(lock: dict, repository: Path, records: Path, destination: Path,
     destination.mkdir(parents=True, exist_ok=True)
     if pointer["status"] == "complete":
         lines.append(f"- current.json names farm {farm_name} until {documents['current.json'][2]['expires']}")
+        # Everything staged is in the complete farm now, or was not needed.
+        lines.append(f"- cleared {clear_staging(identifier, session, run)} staged packages of set {identifier}")
         fragment = {"packages": {"farm": "current", "key_sha256": farm.key_sha256()}}
         (destination / "lock-farm.json").write_text(json.dumps(fragment, indent=1) + "\n", encoding="utf-8", newline="\n")
     return lines

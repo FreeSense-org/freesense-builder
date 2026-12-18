@@ -32,6 +32,9 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    farm's pkg signing key, `pkg key --create -t eddsa`; made by the owner, public half committed as
    `keys/freesense-2.0-farm.pub`). Only the `sign-farm` job of `v2-pin.yml` names it; `workflow_lint.py` fails on any other
    use. The farm key only protects build inputs: what devices install is signed with the pkg key of `signing-2.0`.
+   **Environment `stage-2.0`.** Deployment branches: `main` only, no secret, no reviewer (the farm job waits hours for
+   the runner). The `farm` job of `v2-pin.yml` uses it with the OIDC token to stage each package it builds (broker role
+   `v2-farm-stager`: add and list below `pin/freebsd-16-amd64/staging/`, self-hosted runner only; `build/PIN.md`).
 6. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` and `V2_PIN_ENABLED` (only read by the scheduled
    stubs in `scripts/ci/stubs/`, which are not workflows here), `FREESENSE2_UPLOAD_ISO` (keeps the nightly ISO as an
    artifact). Setting a `V2_*_ENABLED` variable is not enough to start a schedule: the stubs must first be installed as

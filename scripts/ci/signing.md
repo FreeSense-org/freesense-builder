@@ -72,7 +72,7 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
 | root | OpenSSL Ed25519 | `private/freesense-2.0-trust-2026-12-03/root.key`, to be moved offline (two copies) | `trust/root.json` only |
 | signing | pkg(8) eddsa file | secret `FREESENSE_2_PKG_SIGNING_KEY_B64` of `signing-2.0` | repositories, release manifests, channel `test` |
 | promote | OpenSSL Ed25519 | `promote.key`, held by the owner, never in GitHub | channel `devel` (later `stable`) |
-| farm | pkg(8) eddsa file | secret `FREESENSE_2_FARM_SIGNING_KEY_B64` of `packages-2.0` | the package farm: its catalogue (pkg) and its records (Ed25519 `.sig`: farm.json, runs/, latest-run.json, current.json); build inputs only, `build/PIN.md` |
+| farm | pkg(8) eddsa file | secret `FREESENSE_2_FARM_SIGNING_KEY_B64` of `packages-2.0` | the package farm: its catalogue (pkg) and its records (Ed25519 `.sig`: farm.json, runs/, latest-run.json, current.json); build inputs only, `build/PIN.md`. The packages a run stages while it builds (`staging/`, `build/stage.py`) are unsigned and only ever given to the next farm run; nothing installs them |
 
 Public keys in the repository: `keys/freesense-2.0-root.pub` and `keys/freesense-2.0-promote.pub` (PEM),
 `keys/freesense-2.0-pkg.pub` (pkg format, the signing key), `keys/freesense-2.0-farm.pub` (pkg format, the farm key; a

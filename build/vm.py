@@ -166,12 +166,15 @@ def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bo
 
 LIVE = "live.log"
 LIVE_PORT = "freesense.live"
+STAGE_PORT = "freesense.stage"
 started_live: set = set()
 
 
-def boot(directory: Path, base: Path, disks: dict, user_data_for, work_gib: int, timeout: int, live: Path | None = None) -> None:
+def boot(directory: Path, base: Path, disks: dict, user_data_for, work_gib: int, timeout: int, live: Path | None = None,
+         stage: Path | None = None) -> None:
     """Run one VM. `disks` maps an identifier to (file, read-only). Streams the guest's output; fails on its status.
-    `live` receives, through a virtio port, the whole output of the stages; it is not printed."""
+    `live` receives, through a virtio port, the whole output of the stages; it is not printed. `stage` receives, through
+    another port, the packages the farm finishes while it runs (build/stage.py)."""
     cpus, memory = size()
     nonce = secrets.token_hex(8)
     overlay = directory / "system.qcow2"
@@ -201,14 +204,18 @@ def boot(directory: Path, base: Path, disks: dict, user_data_for, work_gib: int,
     serial = directory / "serial.log"
     serial.write_bytes(b"")
     arguments += ["-serial", f"file:{serial}"]
+    if live or stage:
+        arguments += ["-device", "virtio-serial-pci"]
     if live:
         # One file for all the VMs of one run; a new run starts it again.
         if live not in started_live:
             live.write_bytes(b"")
             started_live.add(live)
-        arguments += ["-device", "virtio-serial-pci", "-chardev", f"file,id=live,path={live},append=on",
-                      "-device", f"virtserialport,chardev=live,name={LIVE_PORT}"]
+        arguments += ["-chardev", f"file,id=live,path={live},append=on", "-device", f"virtserialport,chardev=live,name={LIVE_PORT}"]
         print(f"  full stage output: {live}", flush=True)
+    if stage:
+        stage.write_bytes(b"")
+        arguments += ["-chardev", f"file,id=stage,path={stage},append=on", "-device", f"virtserialport,chardev=stage,name={STAGE_PORT}"]
     print(f"  starting the build VM: {cpus} CPUs, {memory} MiB", flush=True)
     process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL)
     peak = [0, 0.0]
