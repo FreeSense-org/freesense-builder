@@ -12,9 +12,10 @@ every other workflow publishes to the test channel and may not name devel, --pro
 The image and Optional publishers are callable workflows. Each has one GitHub-hosted publish job using the
 publish-2.0 environment and a short-lived OIDC identity. The build calls the image publisher after smoke tests
 for publish=true, and the Optional and System repository publishers after signing and qualification for
-publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch. The image publisher excludes nightlies; the repository publishers
-do not (packages are published by every run), and the inputs keep their defaults: publish_optional and publish_system true,
-publish, upload_iso and cloud_images false.
+publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch. Nightly runs publish too: the
+nightly start (v2-nightly.yml, scheduled, may write `actions` and `issues`) starts v2-build.yml with cloud_images and publish,
+and only when a source commit changed. The inputs keep their defaults for manual runs: publish_optional and publish_system
+true, publish, upload_iso and cloud_images false.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
@@ -81,6 +82,7 @@ OPTIONAL_PUBLISH_WORKFLOW = f"{PREFIX}publish-optional.yml"
 SYSTEM_PUBLISH_WORKFLOW = f"{PREFIX}publish-system.yml"
 PROMOTE_WORKFLOW = f"{PREFIX}promote.yml"
 WEEKLY_WORKFLOW = f"{PREFIX}weekly.yml"
+NIGHTLY_WORKFLOW = f"{PREFIX}nightly.yml"
 PIN_WORKFLOW = f"{PREFIX}pin.yml"
 BUILD_WORKFLOW = SIGNING_WORKFLOW
 PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
@@ -98,7 +100,7 @@ def passed(job: str) -> str:
 
 
 # Packages first, then downloads: the image publisher runs after both package publishers.
-CALL_CONDITION = (PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly && !cancelled()"
+CALL_CONDITION = (PUBLISH_CONDITION + " && inputs.publish && !cancelled()"
                   + " && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'"
                   + f" && {passed('publish-optional')} && {passed('publish-system')}")
 # Nothing is uploaded unless every job of the run succeeded or was skipped.
@@ -391,8 +393,32 @@ def weekly_problems(lines: list[str]) -> list[str]:
     return found
 
 
+def nightly_problems(lines: list[str]) -> list[str]:
+    """What is wrong with v2-nightly.yml: scheduled only, behind V2_NIGHTLY_ENABLED, compares the sources and starts only
+    v2-build.yml with nightly, cloud_images and publish."""
+    found = []
+    if triggers(lines) != ["schedule"]:
+        found.append("the nightly workflow is started by its schedule only")
+    text = "\n".join(lines)
+    check = [lines[number] for number in job_range(lines, "check")]
+    if not any(line.startswith("    if:") and REF in line and "vars.V2_NIGHTLY_ENABLED == 'true'" in line for line in check):
+        found.append(f"the nightly check runs only for the {BRANCH} branch and when V2_NIGHTLY_ENABLED is 'true'")
+    if not any(lines[number].startswith("    if:") and REF in lines[number] and "needs.check.outputs.changed == 'true'" in lines[number]
+               for number in job_range(lines, "release")):
+        found.append(f"the nightly build starts only for the {BRANCH} branch and after a source change")
+    wanted = re.compile(r"\bgh workflow run " + re.escape(BUILD_WORKFLOW) + r" .*-f nightly=true -f cloud_images=true -f publish=true\b")
+    for number, line in enumerate(lines, 1):
+        if re.search(r"\bgh\s+workflow\s+run\b", line) and not wanted.search(line):
+            found.append(f"{number}: the nightly workflow only starts v2-build.yml with nightly, cloud_images and publish")
+        if re.search(r"\bgh\s+(release|pr|api)\b|\bgit\s+(push|tag)\b|--field|publish_system=false|security=true", line):
+            found.append(f"{number}: the nightly workflow only starts the build and opens an issue")
+    if "nightly.py compare" not in text or not wanted.search(text):
+        found.append(f"the nightly workflow compares the sources and starts {BUILD_WORKFLOW}")
+    return found
+
+
 def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False, promote: bool = False,
-         weekly: bool = False, pin: bool = False) -> list[str]:
+         weekly: bool = False, pin: bool = False, nightly: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = signing_exception(lines) if build else (set(), [])
     runner_lines, problems = runner_exception(lines) if build else (set(), [])
@@ -421,7 +447,7 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
             found.append(f"{number}: runs-on must name a GitHub-hosted ubuntu label")
     if not any(re.match(r"^permissions\s*:", line) for line in lines):
         found.append("1: set the workflow's permissions")
-    allowed = WRITABLE | ({"actions"} if dispatcher or weekly else set()) | ({"issues"} if weekly or pin else set())
+    allowed = WRITABLE | ({"actions"} if dispatcher or weekly or nightly else set()) | ({"issues"} if weekly or pin or nightly else set())
     for number, _, header, body in blocks(lines, "permissions"):
         if "write-all" in header or "read-all" in header:
             found.append(f"{number + 1}: name each permission")
@@ -437,6 +463,8 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
     found.extend(image_uploads(lines))
     if weekly:
         found.extend(weekly_problems(lines))
+    if nightly:
+        found.extend(nightly_problems(lines))
     return found
 
 
@@ -537,7 +565,8 @@ def main() -> int:
         failures += 1
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
-                            file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW, file.name == PIN_WORKFLOW):
+                            file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW, file.name == PIN_WORKFLOW,
+                            file.name == NIGHTLY_WORKFLOW):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
         # Workflows of a checkout without lines/ (a product repository that calls these) have no line of their own.

@@ -50,7 +50,8 @@ class WorkflowRules(unittest.TestCase):
                                                     publish=path.name in workflow_lint.PUBLISH_WORKFLOWS,
                                                     promote=path.name == workflow_lint.PROMOTE_WORKFLOW,
                                                     weekly=path.name == workflow_lint.WEEKLY_WORKFLOW,
-                                                    pin=path.name == workflow_lint.PIN_WORKFLOW), path.name)
+                                                    pin=path.name == workflow_lint.PIN_WORKFLOW,
+                                                    nightly=path.name == workflow_lint.NIGHTLY_WORKFLOW), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -182,8 +183,7 @@ class WorkflowRules(unittest.TestCase):
         self.assertEqual(1, build.count(call))
         self.assertEqual(1, build.count(optional))
         self.assertEqual(3, build.count("id-token"))
-        mutations = [(call, call.replace(" && !inputs.nightly", "")),
-                     (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
+        mutations = [(call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
                      # The downloads wait for both package publishers.
                      (call, call.replace(" && " + workflow_lint.passed("publish-system"), "")),
                      ("needs: [check, image, cloud, publish-optional, publish-system]", "needs: [check, image, cloud]"),
@@ -219,10 +219,26 @@ class WorkflowRules(unittest.TestCase):
         removed = re.sub(r"(      publish_system:\n(?:        [^\n]+\n)*?)        default: true\n", r"\1", build, count=1)
         self.assertNotEqual(build, removed)
         self.assertTrue(any("publish_system" in problem for problem in workflow_lint.lint(removed, build=True)))
-        self.assertIn("inputs.publish && inputs.nightly", build)
+        # Nightly runs publish their images too (v2-nightly.yml sets publish=true).
+        self.assertNotIn("!inputs.nightly", build)
         self.assertRegex(inputs, r"publish:\n        description: [^\n]+\n        type: boolean\n        default: false")
         # GitHub workflow_dispatch accepts up to 25 inputs.
         self.assertLessEqual(len(re.findall(r"^      [a-z_]+:$", inputs, re.M)), 25)
+
+    def test_the_nightly_start_only_builds_and_publishes_after_a_change(self):
+        nightly = (WORKFLOWS / "v2-nightly.yml").read_text(encoding="utf-8")
+        self.assertEqual([], workflow_lint.lint(nightly, nightly=True))
+        self.assertTrue(workflow_lint.lint(nightly), "actions and issues need the nightly rules")
+        for old, new in (("  schedule:\n", "  workflow_dispatch:\n  schedule:\n"),
+                         (" && vars.V2_NIGHTLY_ENABLED == 'true'", ""),
+                         (" && needs.check.outputs.changed == 'true'", ""),
+                         ("-f nightly=true -f cloud_images=true -f publish=true", "-f nightly=true"),
+                         ("-f publish=true -f line", "-f publish=true -f security=true -f line"),
+                         ("nightly.py compare", "nightly.py digest"),
+                         ("  issues: write\n", "  issues: write\n  contents: write\n"),
+                         ("      - name: Open an issue\n", "      - run: git push origin HEAD\n      - name: Open an issue\n")):
+            self.assertIn(old, nightly)
+            self.assertTrue(workflow_lint.lint(nightly.replace(old, new, 1), nightly=True), new)
 
     def test_the_dispatcher_may_only_start_runs(self):
         text = CLEAN.replace("contents: read", "contents: read\n  actions: write")

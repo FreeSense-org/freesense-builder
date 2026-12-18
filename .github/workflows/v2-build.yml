@@ -7,10 +7,11 @@ name: "2.0 build"
 # Build, test and publish the package repositories: the signed Base and System layers with the signed release manifest
 # and the test channel, and the signed Optional snapshot, are uploaded by every run (publish_system and publish_optional
 # default to true; publish_system needs publish_optional), including the nightly start. The installer and cloud images are uploaded as experimental downloads
-# only on request (publish=true, v2-publish.yml), never by a nightly run. The one stored credential is the signing key of the 2.0
+# with publish=true (v2-publish.yml), which the nightly start (v2-nightly.yml) always sets: every nightly build that passes
+# its smoke tests becomes the download the website offers (v2/releases/devel/latest.json). The one stored credential is the signing key of the 2.0
 # package repository, in the `sign` job alone, on a GitHub-hosted runner; publication uses the job's OIDC identity.
 #
-# Started by hand (gh workflow run v2-build.yml --ref main) or by the nightly stub of this file on main; never by a push
+# Started by hand (gh workflow run v2-build.yml --ref main), by v2-nightly.yml or by v2-weekly.yml; never by a push
 # or a pull request. The heavy jobs run on the self-hosted runner that also builds 1.x. 1.x always wins: a hosted gate
 # job fails, without waiting, when 1.x work needs that runner, and a running build is stopped when a 1.x job asks for it.
 # Hosted 1.x workflows do not count.
@@ -76,7 +77,7 @@ on:
         type: boolean
         default: false
       nightly:
-        description: Set by the nightly start on main
+        description: Set by the nightly start (v2-nightly.yml)
         type: boolean
         default: false
 
@@ -120,11 +121,6 @@ jobs:
         if: inputs.publish && !inputs.cloud_images
         run: |
           echo '::error::publish=true also needs cloud_images=true'
-          exit 1
-      - name: Image publication is never nightly
-        if: inputs.publish && inputs.nightly
-        run: |
-          echo '::error::publish=true (ISO and cloud images) requires a manual non-nightly run. Package repositories are published by every run.'
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -896,7 +892,7 @@ jobs:
 
   publish:
     needs: [check, image, cloud, publish-optional, publish-system]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
     permissions:
       contents: read
       id-token: write

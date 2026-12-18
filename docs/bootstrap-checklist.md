@@ -31,8 +31,8 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
 5. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` and `V2_PIN_ENABLED` (only read by the scheduled
    stubs in `scripts/ci/stubs/`, which are not workflows here), `FREESENSE2_UPLOAD_ISO` (keeps the nightly ISO as an
    artifact). Setting a `V2_*_ENABLED` variable is not enough to start a schedule: the stubs must first be installed as
-   workflows, which is its own approval (R6). A line for 1.2 later adds `signing-1.2` and `publish-1.2` with the same
-   secret and variable names in their own environments (`docs/lines.md`).
+   workflows, which is its own approval (R6). A later line (2.1, 3.0) adds `signing-<line>` and `publish-<line>` with the
+   same secret and variable names in their own environments (`docs/lines.md`); 1.x lines are not built here.
 
 ## Runner
 
@@ -78,7 +78,7 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    `v2-system-writer` and `v2-download-writer`, with older paths (`v2/repositories/`, the `devel` channel written by the
    system role). The paths and the two roles `v2-promote-writer` and `v2-mirror-writer` that this code asks for are
    therefore either deployed from elsewhere or not yet in the Worker: compare with the deployed Worker before changing
-   anything. Also decide whether a second line gets its own prefix and roles (`v1.2-*`, prefix from `r2.prefix`), which is the
+   anything. Also decide whether a second line gets its own prefix and roles (a later 2.x or 3.x line, prefix from `r2.prefix`), which is the
    same kind of entry again.
 
 ## Cut-over of line 2.0 from `freesense-os-base`
@@ -87,9 +87,10 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    repositories call the shared checks as `FreeSense-org/freesense-os-base/.github/workflows/v2-check.yml@2.0` and
    `v2-commit-rules.yml@2.0`. Repointing them to `FreeSense-org/freesense-builder/...@main` is a change in each of those
    repositories (the lint accepts both spellings meanwhile).
-9. **Scheduled starts.** Nightly build, weekly release check and weekly pin renewal are stubs
-   (`scripts/ci/stubs/`) that would be added as workflows on `main` together with their variables from item 5. Not part of the
-   first build; enabling each is a separate decision (R6).
+9. **Scheduled starts.** The nightly build is the workflow `v2-nightly.yml` (20:00 UTC, only when the repository variable
+   `V2_NIGHTLY_ENABLED` is `true`; it builds only after a source change and publishes the images as the website download).
+   Weekly release check and weekly pin renewal are stubs (`scripts/ci/stubs/`) that would be added as workflows on `main`
+   together with their variables from item 5. Enabling each is a separate decision (R6).
 10. **Old workflows.** Disable the `v2-*` workflows of `freesense-os-base` (branch `2.0`) once the first build here is
     published, so both repositories never publish the same line; keep its environments and secret until the retirement of
     the old broker entries. Nothing in R2, the channels or `trust/` is edited by hand (R7).

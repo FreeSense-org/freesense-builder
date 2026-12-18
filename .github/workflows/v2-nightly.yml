@@ -1,0 +1,96 @@
+name: "2.0 nightly build"
+
+# Every evening: when a source commit changed since the download the website offers (v2/releases/devel/latest.json), start
+# v2-build.yml with cloud_images=true and publish=true and nightly=true, wait for it and open an issue when it fails. The
+# build then publishes the package repositories and the test channel as every run does, and after its smoke tests the ISO
+# and cloud images as the newest experimental download, which moves latest.json (scripts/ci/publish.py) and with it the
+# website. No source change: nothing runs. Nothing is published here and no secret or environment is used; the
+# GITHUB_TOKEN only reads, starts v2-build.yml and opens the issue.
+#
+# The job runs only when the repository variable V2_NIGHTLY_ENABLED is 'true'; until the owner sets it, nothing runs by
+# itself (R6). 20:00 UTC is the start of the 20:00-02:00 window of the self-hosted runner, apart from the 1.x schedules;
+# the build's gate jobs still give 1.x work the runner first.
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  schedule:
+    - cron: '0 20 * * *'
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+env:
+  FREESENSE_LINE: '2.0'
+
+concurrency:
+  group: freesense-nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.V2_NIGHTLY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      reason: ${{ steps.compare.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the source heads with the published build
+        id: compare
+        run: |
+          set -euo pipefail
+          branch=$(python3 -B build/line.py get source_branch)
+          head() { git ls-remote --exit-code "https://github.com/FreeSense-org/$1.git" "refs/heads/${branch}" | cut -f1; }
+          python3 -B scripts/ci/nightly.py compare \
+            --head "freesense=$(head freesense)" \
+            --head "freesense-system-ports=$(head freesense-system-ports)" \
+            --head "freesense-packages=$(head freesense-packages)" \
+            --head "freesense-builder=${GITHUB_SHA}" | tee -a "${GITHUB_OUTPUT}"
+          { echo '## Nightly check'; echo; sed -n 's/^reason=//p' "${GITHUB_OUTPUT}"; } >> "${GITHUB_STEP_SUMMARY}"
+
+  release:
+    needs: check
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 480
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the build with publish=true and wait for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          started=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run v2-build.yml --repo "${GITHUB_REPOSITORY}" --ref main -f nightly=true -f cloud_images=true -f publish=true -f line="${FREESENSE_LINE}"
+          run=''
+          for _ in $(seq 1 30); do
+            sleep 10
+            run=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow v2-build.yml --branch main --event workflow_dispatch --limit 20 \
+              --json databaseId,createdAt,event,headBranch | python3 -B scripts/ci/weekly.py find-run "${started}") && break
+            run=''
+          done
+          test -n "${run}" || { echo '::error::the build did not start'; exit 1; }
+          echo "Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          gh run watch "${run}" --repo "${GITHUB_REPOSITORY}" --interval 120 --exit-status
+
+  notify:
+    needs: [check, release]
+    if: always() && github.ref == 'refs/heads/main' && (needs.check.result == 'failure' || needs.release.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+        run: |
+          set -euo pipefail
+          gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 nightly build failed ($(date -u +%F))" \
+            --body "The nightly job failed: check ${CHECK_RESULT}, build ${RELEASE_RESULT}. The website keeps offering the last published build. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
