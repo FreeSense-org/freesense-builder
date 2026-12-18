@@ -28,9 +28,15 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
   only the signed repositories and public key enter a fresh FreeBSD VM. The canary installs and removes
   Status Traffic Totals over loopback HTTP using the freshly installed System and an isolated pkg repository configuration.
 - Package repositories are published by every run: `publish_system` and `publish_optional` default to true (pass
-  `false` to skip one), including the nightly start. The ISO, cloud images and downloads stay opt-in (`publish`,
-  `upload_iso`, `cloud_images` default to false); `publish` is refused for a nightly run, and `optional_only` refuses
-  the image options. `scripts/ci/workflow_lint.py` enforces these defaults.
+  `false` to skip one), including the nightly start. For a manual run the ISO, cloud images and downloads stay opt-in
+  (`publish`, `upload_iso`, `cloud_images` default to false); the nightly start (`v2-nightly.yml`) always passes
+  `cloud_images=true publish=true`, and `optional_only` refuses the image options. `scripts/ci/workflow_lint.py` enforces
+  these defaults and the nightly start's arguments.
+- Website download: after `complete.json` of a build, `publish.py` moves the one mutable object
+  `v2/releases/devel/latest.json` (schema `freesense.v2-latest/v1`: build ID, files with URL, size and SHA-256, source
+  commits) to that build with a conditional PUT on the ETag it read, never to an older build. freesense.org reads it
+  through `/releases/2.0-devel.json`, and `scripts/ci/nightly.py` compares its source commits with the branch heads to
+  decide whether the nightly start builds at all.
 - All or nothing: nothing reaches pkg2 or the download host until the whole run has succeeded. `publish-optional` and
   `publish-system` (the channel file moves last) wait for every other job (check, base, packages, sign, image and cloud
   when they run); a failed or cancelled job anywhere means no upload, a skipped optional job does not block. Order of

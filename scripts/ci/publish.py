@@ -8,8 +8,13 @@ image job. Everything is verified against the checksums the build runner reporte
 
 Runs only in the publish job of v2-publish.yml: the broker accepts the GitHub OIDC identity of that job and nothing
 else (freesense-os-base main, docs/credential-broker.md, "2.0 publisher"). The credential may get, head and put below
-v2/releases/devel/: no list, delete or multipart. Every object is a conditional single-part PUT that never replaces
-another; complete.json is written last, so a build without it did not finish. No channel and no package repository.
+v2/releases/devel/: no list, delete or multipart. Every object of a build is a conditional single-part PUT that never
+replaces another; complete.json is written last, so a build without it did not finish. No channel and no package repository.
+
+After complete.json the one mutable object, v2/releases/devel/latest.json, moves to this build: the small document the
+website reads to offer the newest download (schema freesense.v2-latest/v1: build, files with checksums, source commits).
+It is replaced only by a conditional PUT on the ETag that was read, and never by an older build, so two runs cannot move it
+backwards. A run that finds a newer build there leaves it alone.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
@@ -48,6 +53,15 @@ HEX = re.compile(r"[0-9a-f]{64}")
 # One conditional PutObject: R2 takes at most 5 GiB minus 5 MiB.
 MAX_OBJECT = 5 * 1024 ** 3 - 5 * 1024 ** 2
 CACHE = "public, max-age=31536000, immutable"
+LATEST = f"{RELEASES}/latest.json"
+LATEST_SCHEMA = f"freesense.{PREFIX}-latest/v1"
+LATEST_CACHE = "public, max-age=60"
+ORDER = re.compile(r"(\d+)\.(\d+)\.(\d+)-dev\.(\d{8})\.(\d+)")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# sources.json of the check job (scripts/ci/change_list.py) by checkout name, and the public name of each repository.
+# The builder itself is checked out under the build checkout name (line.json workspace.build_checkout).
+SOURCES = {"freesense": "freesense", "freesense-system-ports": "freesense-system-ports",
+           "freesense-packages": "freesense-packages", LINE.workspace.build_checkout: "freesense-builder"}
 # A session lasts 30 minutes: a new one is asked for before a transfer that would start with less than this left.
 RENEW_WITHIN = timedelta(minutes=12)
 ATTEMPTS = 4
@@ -113,6 +127,7 @@ def release(build_id: str, installer: Path, cloud: Path, results: Path, iso_sha2
     images, cloud_manifest = verified_cloud(build_id, cloud, sums_sha256)
     changes = results / "CHANGES.md"
     require(changes.is_file(), "CHANGES.md is missing")
+    sources(results, build_id)
     files = [(path, entry["sha256"]) for path, entry in images] + [(iso, iso_sha256)]
     listing = [{"file": iso.name, "kind": "installer", "format": "iso", "sha256": iso_sha256, "size": iso.stat().st_size}]
     listing += [{"file": entry["file"], "kind": "cloud", "filesystem": entry["filesystem"], "format": entry["format"],
@@ -246,6 +261,75 @@ def put_immutable(key: str, path: Path, digest: str, session: Session, run=aws, 
     return key
 
 
+def sources(results: Path, build_id: str) -> dict:
+    """The source commits of the build, by public repository name, from the check job's sources.json."""
+    path = results / "sources.json"
+    require(path.is_file(), "sources.json is missing")
+    record = load(path)
+    require(record.get("build_id") == build_id, "sources.json belongs to another build")
+    found = record.get("repositories") or {}
+    require(all(isinstance(found.get(name), str) and COMMIT.fullmatch(found[name]) for name in SOURCES),
+            f"sources.json does not name a commit for each of {', '.join(sorted(SOURCES))}")
+    return {public: found[name] for name, public in SOURCES.items()}
+
+
+def order(build_id: str) -> tuple | None:
+    match = ORDER.fullmatch(build_id) if isinstance(build_id, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def latest_document(build_id: str, manifest: Path, results: Path, now: datetime) -> dict:
+    """The pointer to this build: what the website offers, without having to list the bucket."""
+    record = load(manifest)
+    require(record.get("build_id") == build_id, "the manifest belongs to another build")
+    base = f"{PUBLIC}/{RELEASES}/{build_id}/"
+    files = [{**entry, "url": base + entry["file"]} for entry in record["files"]]
+    return {"schema": LATEST_SCHEMA, "build_id": build_id, "line": LINE.name,
+            "published_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "architecture": "amd64", "support_tier": "development", "experimental": True, "url": base,
+            "checksums_url": base + "SHA256SUMS", "changes_url": base + "CHANGES.md", "manifest_url": base + "manifest.json",
+            "files": files, "sources": sources(results, build_id)}
+
+
+def move_latest(document: dict, staging: Path, session: Session, run=aws, say=print) -> bool:
+    """Point latest.json at this build unless it already names this or a newer one. True when it was moved."""
+    require(order(document["build_id"]) is not None, "the build ID cannot be ordered")
+    path = staging / "latest.json"
+    path.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8", newline="\n")
+    digest = sha256(path)
+    stored_path = staging / "latest.stored.json"
+    status, output = run(["s3api", "get-object", "--bucket", session.bucket, "--key", LATEST, "--endpoint-url", ENDPOINT,
+                          str(stored_path)], session.credentials())
+    if status == 0:
+        etag = json.loads(output).get("ETag")
+        require(isinstance(etag, str) and etag, "latest.json has no ETag")
+        try:
+            stored = order(json.loads(stored_path.read_text(encoding="utf-8")).get("build_id"))
+        except (ValueError, AttributeError):
+            stored = None
+        if stored is not None and stored > order(document["build_id"]):
+            say("latest.json already names a newer build; left as it is")
+            return False
+        if stored == order(document["build_id"]):
+            found = head(LATEST, session, run)
+            if found is not None and same(found, path, digest):
+                say("latest.json already names this build")
+                return False
+        condition = ["--if-match", etag]
+    elif "NoSuchKey" in output or "(404)" in output:
+        condition = ["--if-none-match", "*"]
+    else:
+        raise ValueError(f"reading latest.json failed (status {status}): {output.strip()[-300:]}")
+    status, output = run(["s3api", "put-object", "--bucket", session.bucket, "--key", LATEST, "--body", str(path),
+                          "--endpoint-url", ENDPOINT, *condition, "--cache-control", LATEST_CACHE,
+                          "--content-type", "application/json", "--metadata", f"sha256={digest}"], session.credentials())
+    found = head(LATEST, session, run)
+    require(status == 0 and found is not None and same(found, path, digest),
+            f"moving latest.json failed (status {status}); another run may have moved it: {output.strip()[-300:]}")
+    say(f"moved: {LATEST} -> {document['build_id']}")
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build-id", required=True)
@@ -258,11 +342,15 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="freesense-publish.") as staging:
         objects = release(args.build_id, args.installer, args.cloud, args.results, args.iso_sha256, args.cloud_sums_sha256,
                           Path(staging))
-        keys = upload(args.build_id, objects, Session(dict(os.environ)))
+        session = Session(dict(os.environ))
+        keys = upload(args.build_id, objects, session)
+        document = latest_document(args.build_id, Path(staging) / "manifest.json", args.results, datetime.now(timezone.utc))
+        moved = move_latest(document, Path(staging), session)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as stream:
-            stream.write(f"## Experimental {LINE.name} build {args.build_id}\n\n" + "".join(f"- {PUBLIC}/{key}\n" for key in keys))
+            stream.write(f"## Experimental {LINE.name} build {args.build_id}\n\n" + "".join(f"- {PUBLIC}/{key}\n" for key in keys)
+                         + f"\n{PUBLIC}/{LATEST} {'now names this build' if moved else 'was not moved'}.\n")
 
 
 if __name__ == "__main__":

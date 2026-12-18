@@ -43,6 +43,8 @@ class Build:
                                                               "repository_signed": signed}))
         write(self.results / "smoke.json", json.dumps({"sha256": digest(self.iso), "result": "passed"}))
         write(self.results / "CHANGES.md", "# Changes\n")
+        write(self.results / "sources.json", json.dumps({"build_id": BUILD, "repositories": {
+            name: hashlib.sha1(name.encode()).hexdigest() for name in publish.SOURCES}}))
         files = []
         for filesystem in ("ufs", "zfs"):
             for form in ("raw", "qcow2", "vmdk"):
@@ -76,13 +78,29 @@ class Bucket:
                 return 254, "An error occurred (404) when calling the HeadObject operation: Not Found"
             body, sha = self.objects[key]
             return 0, json.dumps({"ContentLength": len(body), "Metadata": {"sha256": sha}})
+        if arguments[:2] == ["s3api", "get-object"]:
+            if key not in self.objects:
+                return 254, "An error occurred (NoSuchKey) when calling the GetObject operation"
+            Path(arguments[-1]).write_bytes(self.objects[key][0])
+            return 0, json.dumps({"ETag": self.etag(key)})
         assert arguments[:2] == ["s3api", "put-object"], arguments
-        assert value("--if-none-match") == "*" and value("--cache-control") == publish.CACHE
-        if key in self.objects:
-            return 254, "PreconditionFailed"
+        if key == publish.LATEST:
+            assert value("--cache-control") == publish.LATEST_CACHE
+            if "--if-match" in arguments:
+                if key not in self.objects or value("--if-match") != self.etag(key):
+                    return 254, "PreconditionFailed"
+            elif value("--if-none-match") != "*" or key in self.objects:
+                return 254, "PreconditionFailed"
+        else:
+            assert value("--if-none-match") == "*" and value("--cache-control") == publish.CACHE
+            if key in self.objects:
+                return 254, "PreconditionFailed"
         self.objects[key] = (Path(value("--body")).read_bytes(), value("--metadata").removeprefix("sha256="))
         self.puts.append(key)
         return 0, "{}"
+
+    def etag(self, key):
+        return '"' + hashlib.md5(self.objects[key][0]).hexdigest() + '"'
 
 
 class Broker:
@@ -142,6 +160,11 @@ class ReleaseTests(unittest.TestCase):
         changed(lambda b: (b.cloud / "cloud-smoke.json").write_text('{"result": "passed", "images": []}'), "tested")
         changed(lambda b: None, "signed repository", signed=False)
         changed(lambda b: (b.results / "CHANGES.md").unlink(), "CHANGES.md")
+        changed(lambda b: (b.results / "sources.json").unlink(), "sources.json is missing")
+        changed(lambda b: write(b.results / "sources.json", json.dumps({"build_id": "2.0.0-dev.20261128.6", "repositories": {}})),
+                "another build")
+        changed(lambda b: write(b.results / "sources.json", json.dumps({"build_id": BUILD, "repositories": {"freesense": "x"}})),
+                "a commit for each")
         changed(lambda b: None, "build ID", build_id="1.2.0-dev.20261129.7")
         changed(lambda b: None, "build ID", build_id="../x")
         changed(lambda b: None, "checksums are missing", iso_sha256="")
@@ -190,6 +213,69 @@ class UploadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "AccessDenied"):
                 publish.upload(BUILD, objects, session(Broker(), []), run=run, say=lambda _: None)
             self.assertFalse([k for k in bucket.objects if k.endswith("complete.json")])
+
+
+def latest(build: Build, build_id: str = BUILD, now: datetime = NOW) -> dict:
+    document = publish.latest_document(BUILD, build.staging / "manifest.json", build.results, now)
+    return {**document, "build_id": build_id}
+
+
+class LatestTests(unittest.TestCase):
+    def test_the_pointer_names_the_build_its_files_and_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Build(Path(tmp))
+            build.release()
+            document = latest(build)
+            base = f"https://downloads.freesense.org/v2/releases/devel/{BUILD}/"
+            self.assertEqual("freesense.v2-latest/v1", document["schema"])
+            self.assertEqual("2026-11-29T22:00:00Z", document["published_at"])
+            self.assertEqual((base, base + "SHA256SUMS", base + "CHANGES.md"),
+                             (document["url"], document["checksums_url"], document["changes_url"]))
+            self.assertEqual(7, len(document["files"]))
+            self.assertTrue(all(entry["url"] == base + entry["file"] for entry in document["files"]))
+            self.assertEqual(["installer"] + ["cloud"] * 6, [entry["kind"] for entry in document["files"]])
+            self.assertEqual({"freesense", "freesense-system-ports", "freesense-packages", "freesense-builder"},
+                             set(document["sources"]))
+
+    def test_the_pointer_moves_forward_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Build(Path(tmp))
+            build.release()
+            bucket, said = Bucket(), []
+            move = lambda build_id: publish.move_latest(latest(build, build_id), build.staging, session(Broker(), said),
+                                                        run=bucket, say=said.append)
+            self.assertTrue(move(BUILD), "the first build creates it")
+            self.assertEqual(BUILD, json.loads(bucket.objects[publish.LATEST][0])["build_id"])
+            self.assertFalse(move(BUILD), "a repeat of the same build changes nothing")
+            self.assertTrue(move("2.0.0-dev.20261130.8"), "a newer build moves it")
+            self.assertFalse(move("2.0.0-dev.20261129.9"), "an older build leaves it")
+            self.assertEqual("2.0.0-dev.20261130.8", json.loads(bucket.objects[publish.LATEST][0])["build_id"])
+            self.assertEqual(2, bucket.puts.count(publish.LATEST), "created once, moved once")
+
+    def test_a_pointer_changed_by_another_run_meanwhile_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Build(Path(tmp))
+            build.release()
+            bucket = Bucket()
+            bucket.objects[publish.LATEST] = (json.dumps({"build_id": "2.0.0-dev.20261128.1"}).encode(), "0" * 64)
+
+            def run(arguments, environment):
+                answer = bucket(arguments, environment)
+                if arguments[1] == "get-object":
+                    bucket.objects[publish.LATEST] = (b'{"build_id": "2.0.0-dev.20261128.2"}', "1" * 64)
+                return answer
+
+            with self.assertRaisesRegex(ValueError, "another run"):
+                publish.move_latest(latest(build), build.staging, session(Broker(), []), run=run, say=lambda _: None)
+            self.assertIn(b"20261128.2", bucket.objects[publish.LATEST][0])
+
+    def test_a_failed_read_is_not_taken_for_a_missing_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Build(Path(tmp))
+            build.release()
+            with self.assertRaisesRegex(ValueError, "AccessDenied"):
+                publish.move_latest(latest(build), build.staging, session(Broker(), []),
+                                    run=lambda arguments, environment: (254, "AccessDenied"), say=lambda _: None)
 
 
 class CredentialTests(unittest.TestCase):
