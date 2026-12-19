@@ -10,6 +10,7 @@ usage: pin_mirror.py plan     --lock lines/<line>/lock.json --work DIR [--output
        pin_mirror.py farm     --lock lines/<line>/lock.json --work DIR --repository DIR --records DIR --output DIR
                                                                  (broker credential)
        pin_mirror.py propose  --lock lines/<line>/lock.json --work DIR --proposal DIR --output DIR
+       pin_mirror.py due      --lock lines/<line>/lock.json --work DIR          (no credential; only reads the mirror)
 
 `plan` reads FreeBSD's base_weekly catalogue, verifies its signature, and says whether it is newer than the set the lock
 pins (and whether our mirror already holds it). Nothing newer is not a failure: the pin stays.
@@ -18,6 +19,10 @@ once to sets/<set>/ (conditional PUT, nothing is replaced), then pin.json, then 
 deletes the sets older than the newest PIN_KEEP (build/pinset.py) - under pin/freebsd-16-amd64/sets/ only, never the set the lock
 pins, and nothing else in R2. `propose` writes what lock.json and base-provides.json should become; a person commits it to
 the 2.0 branch (CI checks it like every change) - this workflow never pushes and never starts a build.
+
+`due` says whether the scheduled renewal (v2-pin-renew.yml) starts v2-pin.yml: the pin lasts farm.pin_days of line.json
+(30) from the run that pinned it (current.json `pinned_at`, written by `mirror`). A run of v2-pin.yml started by hand renews
+the pin at once, and the days start again from that run.
 
 The parts of a proposal are fragments: lock-base.json (freebsd_base, freebsd_source) and base-provides.json from `plan` when a
 newer set exists, lock-ports.json (ports_source: freebsd-ports main now) from `plan` always, lock-image.json (builder_image)
@@ -37,7 +42,7 @@ The credential is the broker's role v2-mirror-writer (docs/credential-broker.md)
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -69,6 +74,7 @@ ATTEMPTS = 4
 GITHUB = "https://api.github.com/repos/freebsd/freebsd-src"
 PORTS_GITHUB = "https://api.github.com/repos/freebsd/freebsd-ports"
 FARM_KEEP = LINE.data["farm"]["keep"]
+PIN_DAYS = LINE.data["farm"]["pin_days"]
 FRAGMENTS = ("lock-base.json", "lock-ports.json", "lock-image.json", "lock-farm.json")
 STAMP = re.compile(r"[0-9]+\.snap([0-9]{14})")
 
@@ -260,12 +266,35 @@ def read_description(identifier: str, lock_entry: dict, reader=public_json) -> d
     return found
 
 
+def pinned_at(current: dict) -> datetime:
+    """When the mirror's current set was pinned: its pinned_at, or for a pointer written before that field existed, the set
+    id (the time of FreeBSD's newest package, a little before the run that pinned it)."""
+    if "pinned_at" in current:
+        return datetime.strptime(current["pinned_at"], farm.TIME).replace(tzinfo=timezone.utc)
+    if not pinset.SET_ID.fullmatch(str(current.get("set", ""))):
+        raise ValueError("the mirror's current.json names no set")
+    return datetime.strptime(current["set"], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+
+
+def renewal_due(current: dict | None, now: datetime, days: int = PIN_DAYS) -> tuple[bool, str]:
+    """(due, why) for the scheduled renewal: the pin stays `days` days (farm.pin_days of line.json) from the run that
+    pinned it. A run started by hand renews at once and starts the days again; pure, so a test needs no network."""
+    if not current:
+        return True, "the mirror has no current set yet"
+    since = pinned_at(current)
+    age = now - since
+    if age.days >= days:
+        return True, f"set {current['set']} was pinned {age.days} days ago ({farm.stamp(since)}), the pin lasts {days}"
+    return False, (f"set {current['set']} was pinned {age.days} days ago ({farm.stamp(since)}); the pin lasts {days} days, "
+                   f"the scheduled renewal starts on {(since + timedelta(days=days)).strftime('%Y-%m-%d')}")
+
+
 def set_pin_url(lock_entry: dict, identifier: str) -> str:
     return f"{lock_entry['mirror']}/sets/{identifier}/pin.json"
 
 
 def renew(lock: dict, archive: Path, entries: list[dict], fingerprint: str, work: Path, session: PinSession, held: list[str],
-          fetch=download, run=publish.aws, reader=public_json) -> list[str]:
+          fetch=download, run=publish.aws, reader=public_json, now: datetime | None = None) -> list[str]:
     """Mirror the set, move the pointers and prune. Returns the lines for the job summary.
 
     The order keeps the current pin on any failure: the set's files and pin.json are written first (a set without pin.json is
@@ -282,8 +311,9 @@ def renew(lock: dict, archive: Path, entries: list[dict], fingerprint: str, work
     kept, doomed, warnings = rotation(held, identifier, entry["set"])
     put_replace(f"{pinset.PREFIX}/index.json", (json.dumps({"schema": "freesense.base-pin-index/v1", "sets": kept}, indent=1) + "\n").encode(),
                 session, run)
-    put_replace(f"{pinset.PREFIX}/current.json", (json.dumps({"schema": "freesense.base-pin-current/v1", "set": max(kept)}, indent=1) + "\n").encode(),
-                session, run)
+    pointer = {"schema": "freesense.base-pin-current/v1", "set": max(kept),
+               "pinned_at": farm.stamp(now or datetime.now(timezone.utc))}
+    put_replace(f"{pinset.PREFIX}/current.json", (json.dumps(pointer, indent=1) + "\n").encode(), session, run)
     lines.append(f"- current is {max(kept)}; the sets kept: {', '.join(sorted(kept, reverse=True))}")
     for old in doomed:
         old_description = read_description(old, entry, reader)
@@ -567,7 +597,7 @@ def seed_image(lock: dict, image: Path, session: PinSession, run=publish.aws) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "mirror", "image", "apply", "records", "farm", "propose"))
+    parser.add_argument("command", choices=("plan", "mirror", "image", "apply", "records", "farm", "propose", "due"))
     parser.add_argument("--lock", type=Path, default=LINE.directory / "lock.json", help="default: lines/<line>/lock.json")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path)
@@ -610,6 +640,12 @@ def main() -> None:
                  *publish_farm(lock, args.repository, args.records, args.output, PinSession(dict(os.environ)))])
         return
     entry = lock["freebsd_base"]
+    if args.command == "due":
+        due, why = renewal_due(public_json(f"{entry['mirror']}/current.json"), datetime.now(timezone.utc))
+        output("due", str(due).lower())
+        summary([f"## {LINE.name} FreeBSD base pin age", f"- {why}",
+                 "- the renewal starts now" if due else "- the pin stays; a run of v2-pin.yml started by hand renews it at once"])
+        return
     archive, entries, fingerprint = upstream(entry, args.work)
     held = mirror_ids(entry)
     verdict = decide(entry, entries, archive, held)

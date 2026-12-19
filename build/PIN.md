@@ -64,7 +64,7 @@ step (upstream unreachable, a bad signature or a different key, a checksum misma
 `index.json`, the old sets and `lock.json` are as they were, the job fails and says so in its summary. `lock.json` is never changed by
 the workflow, so builds keep using the pinned set whatever happens.
 
-## Weekly renewal (`v2-pin.yml`, `scripts/ci/pin_mirror.py`)
+## Renewal every 30 days (`v2-pin.yml`, `v2-pin-renew.yml`, `scripts/ci/pin_mirror.py`)
 
 `check` reads `base_weekly`, verifies the signature and that the key is the recorded one (another key stops the renewal for the
 owner to review), and compares with the lock; it also reads the freebsd-ports main commit. Nothing newer: the job succeeds and the
@@ -76,10 +76,16 @@ the pointers and prunes; `seed` assembles and uploads the builder image of the n
 request (CI checks it). The workflow pushes nothing and
 starts no build (release policy R6); R2 is written only by this workflow (R7).
 
-`v2-pin.yml` is started by hand (`gh workflow run v2-pin.yml --ref main`) or weekly by the stub
-`scripts/ci/stubs/v2-pin-main.yml` copied to `main` (a `schedule` runs only on the default branch): Sunday 18:00 UTC, about six hours
-after FreeBSD's weekly set, alone among the 1.x schedules; it runs only when the repository variable `V2_PIN_ENABLED` is `true`.
-The farm job waits in `gate-farm` (GitHub-hosted) until the 20:00 UTC start window.
+A pin lasts 30 days (`farm.pin_days` of line.json) from the run that pinned it, or until a run of `v2-pin.yml` started by
+hand (`gh workflow run v2-pin.yml --ref main`), which renews it at once. `mirror` writes the time of the pin into the mirror's
+`current.json` (`pinned_at`). `v2-pin-renew.yml` runs every day at 18:00 UTC, alone among the 1.x schedules, and only when the
+repository variable `V2_PIN_ENABLED` is `true`: `pin_mirror.py due` compares the age of the pin with `pin_days` and, once it is
+reached, starts `v2-pin.yml` without inputs. A younger pin stays and nothing else runs. When FreeBSD has nothing newer the
+started run ends after `check` and the next day tries again. A security fix in the ports between two pins is
+`v2-pin.yml ports_only=true`, which keeps the base set and its age.
+The farm a build takes expires after `farm.current_valid_days` (45): longer than the pin, so the old farm still serves
+builds while the renewal runs and its lock proposal is merged. `build/line.py` refuses a `pin_days` that leaves less than
+a week for that. The farm job waits in `gate-farm` (GitHub-hosted) until the 20:00 UTC start window.
 The first run has to seed the mirror with the current pin (the set in the lock must still be what `base_weekly` publishes, or be
 supplied by a person); the builder image under `builder-image/` is seeded separately because FreeBSD no longer publishes it.
 

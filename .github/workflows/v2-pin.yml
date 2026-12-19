@@ -18,9 +18,9 @@ name: "2.0 FreeBSD base pin"
 # propose: join the fragments into lock-proposal.json, run build/build check with it, upload it and open an issue. A person
 #   commits it to the 2.0 branch like any change; this workflow pushes nothing and never starts a build (release-policy.md, R6).
 #
-# ports_only: no new base set; build the farm from freebsd-ports main now (a security fix between two weekly pins).
-# Started by hand (gh workflow run v2-pin.yml --ref main) or weekly by the stub scripts/ci/stubs/v2-pin-main.yml on main
-# (a `schedule` runs only on the default branch). scripts/ci/workflow_lint.py holds this file to exactly this shape.
+# ports_only: no new base set; build the farm from freebsd-ports main now (a security fix between two pins).
+# A pin lasts farm.pin_days (30) of line.json. Started by hand (gh workflow run v2-pin.yml --ref main), which renews the pin
+# at once, or by v2-pin-renew.yml once the pin is that old. scripts/ci/workflow_lint.py holds this file to exactly this shape.
 on:
   workflow_dispatch:
     inputs:

@@ -86,7 +86,10 @@ class Loader(unittest.TestCase):
                                   ("a missing section", lambda d: d.pop("r2")),
                                   ("another architecture than the lock", lambda d: d["archs"][0].update(abi="FreeBSD:17:amd64")),
                                   ("a build checkout outside the tree", lambda d: d["workspace"].update(build_checkout="elsewhere")),
-                                  ("another name", lambda d: d.update(line="9.8"))):
+                                  ("another name", lambda d: d.update(line="9.8")),
+                                  ("no pin age", lambda d: d["farm"].pop("pin_days")),
+                                  ("a pin that outlives its farm", lambda d: d["farm"].update(pin_days=40)),
+                                  ("a pin renewed too often", lambda d: d["farm"].update(pin_days=3))):
                 broken = json.loads(json.dumps(data))
                 change(broken)
                 write(root, broken)

@@ -35,10 +35,11 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    **Environment `stage-2.0`.** Deployment branches: `main` only, no secret, no reviewer (the farm job waits hours for
    the runner). The `farm` job of `v2-pin.yml` uses it with the OIDC token to stage each package it builds (broker role
    `v2-farm-stager`: add and list below `pin/freebsd-16-amd64/staging/`, self-hosted runner only; `build/PIN.md`).
-6. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` and `V2_PIN_ENABLED` (only read by the scheduled
-   stubs in `scripts/ci/stubs/`, which are not workflows here), `FREESENSE2_UPLOAD_ISO` (keeps the nightly ISO as an
-   artifact). Setting a `V2_*_ENABLED` variable is not enough to start a schedule: the stubs must first be installed as
-   workflows, which is its own approval (R6). A later line (2.1, 3.0) adds `signing-<line>` and `publish-<line>` with the
+6. **Repository variables (optional, defaults off).** `V2_WEEKLY_ENABLED` (only read by the scheduled
+   stub in `scripts/ci/stubs/`, which is not a workflow here), `V2_PIN_ENABLED` (turns on `v2-pin-renew.yml`: the pin is
+   renewed once it is 30 days old), `FREESENSE2_UPLOAD_ISO` (keeps the nightly ISO as an
+   artifact). Setting `V2_WEEKLY_ENABLED` is not enough to start its schedule: the stub must first be installed as a
+   workflow, which is its own approval (R6). A later line (2.1, 3.0) adds `signing-<line>` and `publish-<line>` with the
    same secret and variable names in their own environments (`docs/lines.md`); 1.x lines are not built here.
 
 ## Runner
@@ -96,8 +97,9 @@ history), 6 and 7 gate the first publication, 8 to 11 wait for the cut-over of t
    repositories (the lint accepts both spellings meanwhile).
 10. **Scheduled starts.** The nightly build is the workflow `v2-nightly.yml` (20:00 UTC, only when the repository variable
    `V2_NIGHTLY_ENABLED` is `true`; it builds only after a source change and publishes the images as the website download).
-   Weekly release check and weekly pin renewal are stubs (`scripts/ci/stubs/`) that would be added as workflows on `main`
-   together with their variables from item 6. Enabling each is a separate decision (R6).
+   The pin renewal is the workflow `v2-pin-renew.yml` (18:00 UTC daily, only when `V2_PIN_ENABLED` is `true`; it starts
+   `v2-pin.yml` once the pin is 30 days old). The weekly release check is a stub (`scripts/ci/stubs/`) that would be added
+   as a workflow on `main` together with its variable from item 6. Enabling each is a separate decision (R6).
 11. **Old workflows.** Disable the `v2-*` workflows of `freesense-os-base` (branch `2.0`) once the first build here is
     published, so both repositories never publish the same line; keep its environments and secret until the retirement of
     the old broker entries. Nothing in R2, the channels or `trust/` is edited by hand (R7).

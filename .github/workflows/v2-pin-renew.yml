@@ -1,0 +1,44 @@
+name: "2.0 FreeBSD pin renewal"
+
+# Every day at 18:00 UTC: when the base set in our mirror was pinned farm.pin_days (30) days ago or more (lines/2.0/line.json;
+# scripts/ci/pin_mirror.py due reads current.json `pinned_at` of the mirror), start v2-pin.yml. It mirrors FreeBSD's newest
+# base set, builds and signs its package farm and opens the lock proposal, as when it is started by hand. A younger pin stays
+# and nothing runs. A run of v2-pin.yml started by hand (gh workflow run v2-pin.yml --ref main) renews the pin at once, and
+# the 30 days start again from that run. Nothing is published here and no secret or environment is used; the GITHUB_TOKEN
+# only reads and starts v2-pin.yml.
+#
+# The job runs only when the repository variable V2_PIN_ENABLED is 'true'; until the owner sets it, nothing runs by itself.
+# 18:00 UTC is apart from the 1.x schedules; the farm job of v2-pin.yml waits for the 20:00-02:00 window and for 1.x work.
+# scripts/ci/workflow_lint.py holds this file to exactly this shape.
+on:
+  schedule:
+    - cron: '0 18 * * *'
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  FREESENSE_LINE: '2.0'
+
+concurrency:
+  group: freesense-pin-renewal
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.V2_PIN_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the age of the pin with farm.pin_days
+        id: due
+        run: python3 -B scripts/ci/pin_mirror.py due --work "${RUNNER_TEMP}/pin"
+      - name: Start the pin renewal
+        if: steps.due.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run v2-pin.yml --repo "${GITHUB_REPOSITORY}" --ref main

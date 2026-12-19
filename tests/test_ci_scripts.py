@@ -51,7 +51,8 @@ class WorkflowRules(unittest.TestCase):
                                                     promote=path.name == workflow_lint.PROMOTE_WORKFLOW,
                                                     weekly=path.name == workflow_lint.WEEKLY_WORKFLOW,
                                                     pin=path.name == workflow_lint.PIN_WORKFLOW,
-                                                    nightly=path.name == workflow_lint.NIGHTLY_WORKFLOW), path.name)
+                                                    nightly=path.name == workflow_lint.NIGHTLY_WORKFLOW,
+                                                    pin_renew=path.name == workflow_lint.PIN_RENEW_WORKFLOW), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))

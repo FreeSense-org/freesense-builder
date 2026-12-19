@@ -27,7 +27,8 @@ import workflow_lint  # noqa: E402
 
 LOCK = line.active().lock()
 WORKFLOW = (COMPONENT / ".github/workflows/v2-pin.yml").read_text(encoding="utf-8")
-STUB = (COMPONENT / "scripts/ci/stubs/v2-pin-main.yml").read_text(encoding="utf-8")
+VALID_DAYS = line.load("2.0").data["farm"]["current_valid_days"]
+RENEW = (COMPONENT / ".github/workflows/v2-pin-renew.yml").read_text(encoding="utf-8")
 HAVE_OPENSSL = shutil.which("openssl") and shutil.which("tar")
 
 
@@ -233,7 +234,10 @@ class RenewalTests(unittest.TestCase):
             self.assertIn(pin_mirror.key_of("20261115000000", "pin.json"), keys)
             index = json.loads(fake.objects[f"{pinset.PREFIX}/index.json"][0])
             self.assertEqual(["20261129000000", "20261122000000", "20261115000000"], index["sets"])
-            self.assertEqual("20261129000000", json.loads(fake.objects[f"{pinset.PREFIX}/current.json"][0])["set"])
+            current = json.loads(fake.objects[f"{pinset.PREFIX}/current.json"][0])
+            self.assertEqual("20261129000000", current["set"])
+            # The pointer says when the set was pinned: the scheduled renewal counts the days from it.
+            self.assertLess(datetime.now(timezone.utc) - pin_mirror.pinned_at(current), timedelta(minutes=5))
             # Only keys below the pin prefix were ever touched, and the pointer files are the only ones replaced.
             self.assertTrue(all(key.startswith(pinset.PREFIX + "/") for _, key in fake.log))
             self.assertTrue(any("pruned set 20261101000000" in line for line in lines))
@@ -304,6 +308,31 @@ class RenewalTests(unittest.TestCase):
             self.assertEqual({"commit": "a" * 40, "osversion": 1600032}, fields["freebsd_source"])
             self.assertTrue(lines)
             self.assertTrue((Path(tmp) / "out/base-provides.json").is_file())
+
+
+class RenewalAgeTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 19, 18, 0, tzinfo=timezone.utc)
+
+    def test_the_pin_lasts_pin_days_from_the_run_that_pinned_it(self):
+        self.assertEqual(30, pin_mirror.PIN_DAYS)
+        pinned = {"set": "20261213060314", "pinned_at": "2026-12-14T18:30:00Z"}
+        for now, due in ((datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc), False),
+                         (datetime(2027, 1, 13, 18, 0, tzinfo=timezone.utc), False),
+                         (datetime(2027, 1, 13, 18, 30, tzinfo=timezone.utc), True),
+                         (datetime(2027, 2, 20, tzinfo=timezone.utc), True)):
+            self.assertEqual(due, pin_mirror.renewal_due(pinned, now)[0], now)
+        self.assertIn("2027-01-13", pin_mirror.renewal_due(pinned, self.NOW)[1])
+
+    def test_an_older_pointer_counts_from_its_set_and_a_missing_one_is_due(self):
+        self.assertFalse(pin_mirror.renewal_due({"set": "20261213060314"}, self.NOW)[0])
+        self.assertTrue(pin_mirror.renewal_due({"set": "20261113060314"}, self.NOW)[0])
+        self.assertTrue(pin_mirror.renewal_due(None, self.NOW)[0])
+        with self.assertRaises(ValueError):
+            pin_mirror.renewal_due({"set": "latest"}, self.NOW)
+
+    def test_the_farm_outlives_the_pin(self):
+        # A build takes the farm of the pinned set until it expires: it must last past the next scheduled renewal.
+        self.assertGreaterEqual(line.load("2.0").data["farm"]["current_valid_days"], pin_mirror.PIN_DAYS + 7)
 
 
 class FragmentTests(unittest.TestCase):
@@ -451,7 +480,7 @@ class FarmPublicationTests(unittest.TestCase):
         self.assertIn(other_set, self.fake.objects)
         self.assertIn(f"- cleared 1 staged packages of set {self.set}", lines)
         with self.assertRaisesRegex(ValueError, "expired"):
-            farm.current(self.lock, self.start + timedelta(days=30), self.fetch, self.public)
+            farm.current(self.lock, self.start + timedelta(days=VALID_DAYS + 1), self.fetch, self.public)
 
     def test_a_changed_or_unsigned_record_is_refused(self):
         self.farm_run("complete", "complete", 0)
@@ -504,7 +533,7 @@ class FarmPublicationTests(unittest.TestCase):
         chosen = farm.host_repository(newer, self.start, self.fetch, self.public)
         self.assertEqual(f"{self.mirror}/sets/{self.set}/packages/{older}", chosen["repository"])
         with self.assertRaisesRegex(ValueError, "no valid farm"):
-            farm.host_repository(newer, self.start + timedelta(days=30), self.fetch, self.public)
+            farm.host_repository(newer, self.start + timedelta(days=VALID_DAYS + 1), self.fetch, self.public)
         # Builds never take a farm of another set.
         with self.assertRaisesRegex(ValueError, "has no farm yet"):
             farm.current(newer, self.start, self.fetch, self.public)
@@ -555,13 +584,28 @@ def source_sum(path: Path) -> str:
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_the_workflow_and_the_main_stub_pass_the_rules(self):
+    def test_the_workflow_and_the_renewal_pass_the_rules(self):
         self.assertEqual([], workflow_lint.lint(WORKFLOW, pin=True))
-        self.assertEqual([], workflow_lint.lint(STUB, dispatcher=True))
-        self.assertIn("if: vars.V2_PIN_ENABLED == 'true'", STUB)
-        self.assertIn("cron: '0 18 * * 0'", STUB)
-        self.assertNotIn("v2-build", STUB)
+        self.assertEqual([], workflow_lint.lint(RENEW, pin_renew=True))
+        self.assertTrue(workflow_lint.lint(RENEW), "actions: write needs the renewal rules")
+        self.assertIn("vars.V2_PIN_ENABLED == 'true'", RENEW)
+        self.assertIn("cron: '0 18 * * *'", RENEW)
+        self.assertNotIn("v2-build", RENEW)
         self.assertNotIn("schedule", " ".join(workflow_lint.code_lines(WORKFLOW)))
+
+    def test_mutations_of_the_renewal_are_refused(self):
+        for old, new in (("  schedule:\n", "  workflow_dispatch:\n  schedule:\n"),
+                         (" && vars.V2_PIN_ENABLED == 'true'", ""),
+                         ("github.ref == 'refs/heads/main' && ", ""),
+                         ("        if: steps.due.outputs.due == 'true'\n", ""),
+                         ("pin_mirror.py due --work", "pin_mirror.py plan --work"),
+                         ("run: gh workflow run v2-pin.yml", "run: gh workflow run v2-build.yml"),
+                         ("--ref main\n", "--ref main -f clean=true\n"),
+                         ("  actions: write\n", "  actions: write\n  issues: write\n")):
+            self.assertIn(old, RENEW)
+            self.assertTrue(workflow_lint.lint(RENEW.replace(old, new, 1), pin_renew=True), new)
+        self.assertTrue(workflow_lint.lint(RENEW + "      - run: gh workflow run v2-pin.yml --repo \"${GITHUB_REPOSITORY}\" --ref main\n",
+                                           pin_renew=True))
 
     def test_mutations_of_the_workflow_are_refused(self):
         mutations = [WORKFLOW.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: '0 18 * * 0'\n", 1),

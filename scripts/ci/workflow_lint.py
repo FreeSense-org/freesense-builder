@@ -14,7 +14,8 @@ publish-2.0 environment and a short-lived OIDC identity. The build calls the ima
 for publish=true, and the Optional and System repository publishers after signing and qualification for
 publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch. Nightly runs publish too: the
 nightly start (v2-nightly.yml, scheduled, may write `actions` and `issues`) starts v2-build.yml with cloud_images and publish,
-and only when a source commit changed. The inputs keep their defaults for manual runs: publish_optional and publish_system
+and only when a source commit changed. The pin renewal (v2-pin-renew.yml, scheduled, may write `actions`) starts only
+v2-pin.yml, and only when the pin is farm.pin_days old. The inputs keep their defaults for manual runs: publish_optional and publish_system
 true, publish, upload_iso and cloud_images false.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
@@ -96,6 +97,7 @@ PROMOTE_WORKFLOW = f"{PREFIX}promote.yml"
 WEEKLY_WORKFLOW = f"{PREFIX}weekly.yml"
 NIGHTLY_WORKFLOW = f"{PREFIX}nightly.yml"
 PIN_WORKFLOW = f"{PREFIX}pin.yml"
+PIN_RENEW_WORKFLOW = f"{PREFIX}pin-renew.yml"
 BUILD_WORKFLOW = SIGNING_WORKFLOW
 PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
 # Only v2-promote.yml may move the devel channel: no other workflow names it, the promote mode or its broker role.
@@ -455,8 +457,32 @@ def nightly_problems(lines: list[str]) -> list[str]:
     return found
 
 
+def pin_renew_problems(lines: list[str]) -> list[str]:
+    """What is wrong with v2-pin-renew.yml: scheduled only, behind V2_PIN_ENABLED, starts only v2-pin.yml (without inputs)
+    and only when pin_mirror.py due says the pin is old enough."""
+    found = []
+    if triggers(lines) != ["schedule"]:
+        found.append("the pin renewal is started by its schedule only")
+    if not any(lines[number].startswith("    if:") and REF in lines[number] and "vars.V2_PIN_ENABLED == 'true'" in lines[number]
+               for number in job_range(lines, "renew")):
+        found.append(f"the pin renewal runs only for the {BRANCH} branch and when V2_PIN_ENABLED is 'true'")
+    wanted = re.compile(r'\bgh workflow run ' + re.escape(PIN_WORKFLOW) + r' --repo "\$\{GITHUB_REPOSITORY\}" --ref ' + re.escape(BRANCH) + r'\s*$')
+    starts = 0
+    for number, line in enumerate(lines, 1):
+        if re.search(r"\bgh\s+workflow\s+run\b", line):
+            starts += 1
+            if not wanted.search(line):
+                found.append(f"{number}: the pin renewal only starts {PIN_WORKFLOW} on {BRANCH}, without inputs")
+        if re.search(r"\bgh\s+(release|pr|api|issue)\b|\bgit\s+(push|tag)\b|--field|\s-f\s", line):
+            found.append(f"{number}: the pin renewal only starts {PIN_WORKFLOW}")
+    text = "\n".join(lines)
+    if starts != 1 or "pin_mirror.py due" not in text or "if: steps.due.outputs.due == 'true'" not in text:
+        found.append(f"the pin renewal asks pin_mirror.py due and starts {PIN_WORKFLOW} once, only when the pin is due")
+    return found
+
+
 def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False, promote: bool = False,
-         weekly: bool = False, pin: bool = False, nightly: bool = False) -> list[str]:
+         weekly: bool = False, pin: bool = False, nightly: bool = False, pin_renew: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = (signing_exception(lines) if build
                             else signing_exception(lines, FARM_SIGNING_JOB, FARM_SIGNING_ENVIRONMENT, FARM_SIGNING_SECRET,
@@ -488,7 +514,7 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
             found.append(f"{number}: runs-on must name a GitHub-hosted ubuntu label")
     if not any(re.match(r"^permissions\s*:", line) for line in lines):
         found.append("1: set the workflow's permissions")
-    allowed = WRITABLE | ({"actions"} if dispatcher or weekly or nightly else set()) | ({"issues"} if weekly or pin or nightly else set())
+    allowed = WRITABLE | ({"actions"} if dispatcher or weekly or nightly or pin_renew else set()) | ({"issues"} if weekly or pin or nightly else set())
     for number, _, header, body in blocks(lines, "permissions"):
         if "write-all" in header or "read-all" in header:
             found.append(f"{number + 1}: name each permission")
@@ -506,6 +532,8 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
         found.extend(weekly_problems(lines))
     if nightly:
         found.extend(nightly_problems(lines))
+    if pin_renew:
+        found.extend(pin_renew_problems(lines))
     return found
 
 
@@ -608,7 +636,7 @@ def main() -> int:
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
                             file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW, file.name == PIN_WORKFLOW,
-                            file.name == NIGHTLY_WORKFLOW):
+                            file.name == NIGHTLY_WORKFLOW, file.name == PIN_RENEW_WORKFLOW):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
         # Workflows of a checkout without lines/ (a product repository that calls these) have no line of their own.

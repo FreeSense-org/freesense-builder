@@ -179,6 +179,10 @@ def validate(data: dict, name: str) -> None:
     if not (isinstance(farm.get("keep"), int) and farm["keep"] >= 1 and isinstance(farm.get("current_valid_days"), int)
             and 7 <= farm["current_valid_days"] <= 60):
         raise ValueError(f"lines/{name}/line.json farm needs keep >= 1 and current_valid_days between 7 and 60")
+    # The scheduled renewal moves the pin after pin_days; the farm a build takes must outlive that by a week at least, for
+    # the renewal run and the pull request of its lock proposal.
+    if not (isinstance(farm.get("pin_days"), int) and 7 <= farm["pin_days"] <= farm["current_valid_days"] - 7):
+        raise ValueError(f"lines/{name}/line.json farm needs pin_days of at least 7 and at most current_valid_days - 7")
     if not data["layers"] or len({layer["name"] for layer in data["layers"]}) != len(data["layers"]):
         raise ValueError(f"lines/{name}/line.json needs one or more layers with different names")
     if sum(1 for entry in data["archs"] if entry["enabled"]) != 1:
