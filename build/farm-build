@@ -209,7 +209,7 @@ def build(work: Path, clean: bool) -> None:
         try:
             vm.boot(directory, image, {"fsin": (incoming, True), "fsout": (outgoing, False)},
                     lambda nonce: vm.guest_script(nonce, packages.repository_conf(host_repository), host, True, body,
-                                                  packages.farm_key(lock) if host_repository.get("key_sha256") else ""),
+                                                  packages.farm_key(lock) if host_repository.get("key_sha256") else b""),
                     WORK_GIB, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 11 * 3600), live=work / vm.LIVE,
                     stage=stager.stream if stager else None)
         except (ValueError, subprocess.CalledProcessError) as error:

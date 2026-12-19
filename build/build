@@ -124,7 +124,7 @@ class Context:
         directory = self.work / "tmp/pkg-repos"
         directory.mkdir(parents=True, exist_ok=True)
         key = directory / "farm.pub"
-        key.write_text(packages.farm_key(self.lock), encoding="ascii", newline="")
+        key.write_bytes(packages.farm_key(self.lock))
         (directory / "Locked.conf").write_text(packages.repository_conf(self.lock["packages"], str(key)), encoding="utf-8",
                                                newline="\n")
         return {"REPOS_DIR": str(directory), "IGNORE_OSVERSION": "yes", "ASSUME_ALWAYS_YES": "yes"}

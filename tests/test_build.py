@@ -274,14 +274,25 @@ class FarmTests(unittest.TestCase):
         self.assertIn('signature_type: "fingerprints", fingerprints: "/usr/share/keys/pkg"', upstream)
         ours = packages.repository_conf({"repository": "https://pkg2.example/f", "key_sha256": "k"}, "/k.pub")
         self.assertIn('url: "https://pkg2.example/f", signature_type: "pubkey", pubkey: "/k.pub"', ours)
-        self.assertEqual("", packages.farm_key({"packages": {"repository": "https://pkg.freebsd.org/x"}}))
+        self.assertEqual(b"", packages.farm_key({"packages": {"repository": "https://pkg.freebsd.org/x"}}))
         with self.assertRaises((ValueError, OSError)):
             packages.farm_key({"packages": {"repository": "r", "key_sha256": "0" * 64}})
 
     def test_the_guest_writes_the_farm_key_before_it_installs_anything(self):
-        script = vm.guest_script("n1", "Locked: {}", ["python3"], True, "true", "-----KEY-----")
+        script = vm.guest_script("n1", "Locked: {}", ["python3"], True, "true", b"0^\x0c\x03pkg")
         self.assertLess(script.index(packages.GUEST_FARM_KEY), script.index("pkg install"))
         self.assertNotIn(packages.GUEST_FARM_KEY, vm.guest_script("n1", "Locked: {}", ["python3"], True, "true"))
+
+    def test_the_binary_farm_key_reaches_the_guest_byte_for_byte(self):
+        key = (vm.Path(__file__).resolve().parents[1] / "keys/freesense-2.0-farm.pub").read_bytes()
+        self.assertIn(b"\0", key)
+        script = vm.guest_script("n1", "Locked: {}", ["python3"], True, "true", key)
+        line = next(line for line in script.splitlines() if packages.GUEST_FARM_KEY in line and line.lstrip().startswith("printf"))
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "farm.pub"
+            command = line.replace(packages.GUEST_FARM_KEY, str(target))
+            subprocess.run(["sh", "-c", command], check=True)
+            self.assertEqual(key, target.read_bytes())
 
 
 class BaseTests(unittest.TestCase):

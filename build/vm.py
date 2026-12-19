@@ -121,7 +121,7 @@ def archive(target: Path, root: Path, names: list[str], exclude: tuple = ()) -> 
     return target
 
 
-def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bool, body: str, trust: str = "") -> str:
+def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bool, body: str, trust: bytes = b"") -> str:
     """user-data: runs once as root, before the image's first-boot upgrade, which is switched off first. `repository` is
     the pkg configuration of lock.json packages (packages.repository_conf) and `trust` the farm's public key it names."""
     setup = [
@@ -155,7 +155,9 @@ def guest_script(nonce: str, repository: str, packages: list[str], work_disk: bo
         setup += ["mkdir -p /root/repos",
                   f"printf '%s\\n' {shlex.quote(repository)} > /root/repos/Locked.conf"]
         if trust:
-            setup += [f"printf '%s' {shlex.quote(trust)} > {pkglib.GUEST_FARM_KEY}"]
+            # The key is binary (NUL bytes included): every byte as an octal escape of printf's format.
+            octal = "".join("\\%03o" % byte for byte in trust)
+            setup += [f"printf '{octal}' > {pkglib.GUEST_FARM_KEY}"]
         setup += [
                   f"REPOS_DIR=/root/repos IGNORE_OSVERSION=yes ASSUME_ALWAYS_YES=yes pkg install -y {' '.join(packages)} >/root/pkg.log 2>&1"
                   " || { tail -20 /root/pkg.log; return 70; }",

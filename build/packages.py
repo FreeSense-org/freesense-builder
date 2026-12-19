@@ -94,17 +94,18 @@ def with_optional_support(wanted: list, support: dict) -> list:
 GUEST_FARM_KEY = "/root/repos/farm.pub"
 
 
-def farm_key(lock: dict) -> str:
-    """The public key of the farm lock.json `packages` names, checked against its key_sha256; "" for FreeBSD's catalogue."""
+def farm_key(lock: dict) -> bytes:
+    """The public key of the farm lock.json `packages` names, checked against its key_sha256; empty for FreeBSD's catalogue.
+    pkg's Ed25519 key is binary (DER), not text."""
     entry = lock["packages"]
     if not entry.get("key_sha256"):
-        return ""
+        return b""
     import hashlib
     path = release_line.active().root / release_line.active().data["farm"]["pub_key_path"]
     text = path.read_bytes()
     if hashlib.sha256(text).hexdigest() != entry["key_sha256"]:
         raise ValueError(f"{path.name} is not the key lock.json packages.key_sha256 names")
-    return text.decode("ascii")
+    return text
 
 
 def repository_conf(entry: dict, key_path: str = GUEST_FARM_KEY) -> str:
