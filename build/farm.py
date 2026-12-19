@@ -158,6 +158,26 @@ def stale(farm: dict, derived: dict) -> list[str]:
     return [f"{problem} (run build/farm-build list --write)" for problem in problems]
 
 
+def missing(origins, catalogue: dict) -> list[str]:
+    """The origins of farm.json with no package in the catalogue. A bare origin is its port's default flavor, which
+    poudriere records as an annotation (net-mgmt/lldpd is built as flavor "default"); a flavored one needs that flavor,
+    or a port without flavors."""
+    flavored, plain = set(), set()
+    for row in catalogue.values():
+        flavor = row.get("annotations", {}).get("flavor")
+        (flavored if flavor else plain).add(f"{row['origin']}@{flavor}" if flavor else row["origin"])
+    bare = plain | {origin.split("@")[0] for origin in flavored}
+    found = []
+    for origin in origins:
+        if "@" in origin:
+            ok = origin in flavored or origin.split("@")[0] in plain
+        else:
+            ok = origin in bare
+        if not ok:
+            found.append(origin)
+    return found
+
+
 def option_problems(farm: dict, catalogue: dict) -> list[str]:
     """Each port with options in farm.json: every package of it in the catalogue was built with them."""
     problems = []

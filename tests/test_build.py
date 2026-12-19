@@ -242,6 +242,15 @@ class FarmTests(unittest.TestCase):
         self.assertEqual({"packages": ["vpn"], "set": ["A"], "why": "w"}, new["origins"]["security/vpn"])
         self.assertNotIn("net/old", new["origins"])
 
+    def test_a_bare_origin_is_found_as_its_default_flavor(self):
+        def row(origin, flavor=None):
+            return {"origin": origin, "annotations": {"flavor": flavor} if flavor else {}}
+        catalogue = {"lldpd": row("net-mgmt/lldpd", "default"), "meson": row("devel/meson", "py312"),
+                     "curl": row("ftp/curl")}
+        self.assertEqual(farm.missing(["net-mgmt/lldpd", "devel/meson@py312", "ftp/curl", "ftp/curl@default"], catalogue), [])
+        self.assertEqual(farm.missing(["devel/meson@py311", "net/absent", "net-mgmt/lldpd@snmp"], catalogue),
+                         ["devel/meson@py311", "net/absent", "net-mgmt/lldpd@snmp"])
+
     def test_options_and_the_freebsd_version_are_checked_in_the_farm_catalogue(self):
         ports = {"origins": {"security/vpn": {"set": ["A"], "unset": ["B"], "why": "w"}, "net/x@y": {"set": ["C"], "why": "w"},
                              "net/plain": {}}}

@@ -151,9 +151,7 @@ def verify(repository: Path, ports: dict, lock: dict) -> dict:
     if not (repository / "packagesite.pkg").is_file():
         raise ValueError("the farm VM wrote no repository")
     catalogue = catalogue_of(repository / "packagesite.pkg")
-    built = {row["origin"] + (f"@{row['annotations']['flavor']}" if row.get("annotations", {}).get("flavor") else "")
-             for row in catalogue.values()}
-    problems = [f"{origin} was not built" for origin in ports["origins"] if origin not in built and origin.split("@")[0] not in built]
+    problems = [f"{origin} was not built" for origin in farm.missing(ports["origins"], catalogue)]
     problems += farm.option_problems(ports, catalogue)
     problems += farm.osversion_problems(catalogue, lock["freebsd_source"]["osversion"])
     if problems:
