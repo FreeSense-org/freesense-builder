@@ -68,10 +68,10 @@
 		}
 	},
 	"builder_image": {
-		"file": "FreeSense-builder-20261129114322.qcow2.xz",
-		"sha256": "903d51cb765c1dfefb1c4bbc2814a75ef8929b793a5674abf7225514aa2e0ba0",
-		"size": 350679316,
-		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/903d51cb765c1dfefb1c4bbc2814a75ef8929b793a5674abf7225514aa2e0ba0/FreeSense-builder-20261129114322.qcow2.xz"
+		"file": "FreeSense-builder-20261213060314.qcow2.xz",
+		"sha256": "184ef25a45641fc540caecb43d783b257b381bc85ca101d2b703a23bdafab56a",
+		"size": 350931084,
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/184ef25a45641fc540caecb43d783b257b381bc85ca101d2b703a23bdafab56a/FreeSense-builder-20261213060314.qcow2.xz"
 	},
 	"kernel_contrib": {
 		"intel-ipsec-mb": {
@@ -106,11 +106,12 @@
 		]
 	},
 	"packages": {
-		"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/latest"
+		"farm": "current",
+		"key_sha256": "281e05b879e1d3dedce1a04d4612b8e0925b618da65c9dd8ae6c7743f9051c14"
 	},
 	"ports_source": {
 		"url": "https://github.com/freebsd/freebsd-ports.git",
-		"commit": "68edce2ee778a82cc41138f080f66bc5b43cfbcc"
+		"commit": "394fc225d0fb51725b4d4264116391b91634074f"
 	},
 	"build_host": {
 		"packages": ["python3", "git-lite"],
